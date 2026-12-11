@@ -189,13 +189,14 @@ internal sealed class VehicleReader
     private static bool HasControl(ControlAuthority authority) => authority >= ControlAuthority.AttitudeOnly;
 
     // Without a VehicleControl reason the control part is fine and the signal is the cause, so the reason names the
-    // signal status, for example "no signal, occluded". Otherwise the name of the private VehicleControl is the
+    // signal status, for example "no signal, occluded". Vehicle.Signal says only Lost after a solve, and
+    // CommsNetwork.Explain finds the cause, as Vehicle.NoFullControlTooltip does. Otherwise the name of the private VehicleControl is the
     // reason, for example "probe core unpowered". Vehicle.NoFullControlTooltip has the same reasons only as translated
     // texts.
     private string? ControlReason(ControlAuthority authority)
     {
         if (authority == ControlAuthority.UploadedBurnsOnly)
-            return EventText.SignalLoss(_vehicle.Signal.Status.ToString());
+            return EventText.SignalLoss(CommsNetwork.Explain(_vehicle).Status.ToString());
         if (!ControlReasonAvailable)
             return null;
         try
