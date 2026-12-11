@@ -71,6 +71,9 @@
 
   <ItemGroup>
     <Using Include="CineCam.Localization" />
+    <!-- The game has its own KSA.CameraPose, so every file that imports KSA and CineCam.Director
+         would see two types of that name. This alias makes CameraPose mean the CineCam pose. -->
+    <Using Include="CineCam.Director.CameraPose" Alias="CameraPose" />
     <EmbeddedResource Include="Localization\*.json" />
     <None Update="mod.toml">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>

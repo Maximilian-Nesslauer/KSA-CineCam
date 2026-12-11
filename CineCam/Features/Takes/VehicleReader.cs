@@ -104,8 +104,9 @@ internal sealed class VehicleReader
         bool outside = !contact && distance > parent.GetAtmosphereRadius();
         ReadHooks(out int evas, out int boardings, out List<string>? explosions);
         ReadProbes(out int rebooting, out int failed, out PowerWarning power);
-        bool? controllable = _vehicle.HasControlModule ? _vehicle.IsControllable : null;
-        MissionPlan? mission = _vehicle.Parts.Mission;
+        ControlAuthority authority = _vehicle.Authority;
+        bool? controllable = _vehicle.HasControlModule ? HasControl(authority) : null;
+        VehicleMissionPlan? mission = _vehicle.Parts.VehicleMission;
 
         return new VehicleSample(
             engineOn,
@@ -124,15 +125,15 @@ internal sealed class VehicleReader
             changed,
             GroundHeight(),
             Controllable: controllable,
-            ControlReason: controllable == false ? ControlReason() : null,
+            ControlReason: controllable == false ? ControlReason(authority) : null,
             ProbesRebooting: rebooting,
             ProbesFailed: failed,
             ProbePower: power,
             LifeSupport: LifeSupportLevel(),
             Incapacitated: Incapacitated(),
-            MissionArrived: mission?.ArrivedAt.HasValue == true || (mission is { Destination: MissionDestination.Body, Custom: false, LeftAt: null }
-                && MissionProgress.FindRelation(_vehicle.Parent, mission.BodyId) == MissionBodyRelation.Inside),
-            MissionBody: mission?.Destination == MissionDestination.Body ? mission.BodyId : null,
+            MissionArrived: mission?.ArrivedAt.HasValue == true || (mission is { Destination: VehicleMissionDestination.Body, Custom: false, LeftAt: null }
+                && VehicleMissionProgress.FindRelation(_vehicle.Parent, mission.BodyId) == VehicleMissionBodyRelation.Inside),
+            MissionBody: mission?.Destination == VehicleMissionDestination.Body ? mission.BodyId : null,
             Evas: evas,
             Boardings: boardings,
             Explosions: explosions,
@@ -181,10 +182,20 @@ internal sealed class VehicleReader
         }
     }
 
-    // Vehicle.UpdateControl computes the private VehicleControl, and its name is the reason, for example
-    // "probe core unpowered". Vehicle.NoControlTooltip has the same reasons only as translated texts.
-    private string? ControlReason()
+    // Vehicle.UpdateControl sets Vehicle.Authority from the private VehicleControl and, for a craft without able crew
+    // when the rules require a signal, from Vehicle.Signal. A craft that keeps attitude control after a loss of signal
+    // (CommsRules.LossLeaves) still flies under the hand of the player, so only None and UploadedBurnsOnly count as a
+    // loss of control.
+    private static bool HasControl(ControlAuthority authority) => authority >= ControlAuthority.AttitudeOnly;
+
+    // Without a VehicleControl reason the control part is fine and the signal is the cause, so the reason names the
+    // signal status, for example "no signal, occluded". Otherwise the name of the private VehicleControl is the
+    // reason, for example "probe core unpowered". Vehicle.NoFullControlTooltip has the same reasons only as translated
+    // texts.
+    private string? ControlReason(ControlAuthority authority)
     {
+        if (authority == ControlAuthority.UploadedBurnsOnly)
+            return EventText.SignalLoss(_vehicle.Signal.Status.ToString());
         if (!ControlReasonAvailable)
             return null;
         try

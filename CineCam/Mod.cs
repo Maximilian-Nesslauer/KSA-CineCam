@@ -21,7 +21,7 @@ public sealed class Mod
 {
     private static Harmony? _harmony;
 
-    private const string TestedGameVersion = "v2026.11.25.5949";
+    private const string TestedGameVersion = "v2026.12.7.6067";
 
     private readonly IModMenuService _menu;
     private IDisposable? _menuItem;

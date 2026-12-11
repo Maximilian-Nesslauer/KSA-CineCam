@@ -12,6 +12,7 @@ using CineCam.Features.Ui;
 using CineCam.Features.TimeOfDay;
 using HarmonyLib;
 using KSA;
+using KSA.Kfs;
 
 namespace CineCam.Patches;
 
@@ -295,7 +296,7 @@ internal static class CineCamPatches
                 return;
             if (__state && !GameUiGuard.PickActive())
                 return;
-            if (ImGui.GetIO().WantCaptureKeyboard || Program.ConsoleWindow.IsOpen)
+            if (ImGui.GetIO().WantCaptureKeyboard || Program.ConsoleWindow.IsOpen || KfsTextBoxWidget.IsTyping)
                 return;
             if (ReplaySession.IsRendering)
             {

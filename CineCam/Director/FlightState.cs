@@ -125,6 +125,13 @@ public static class EventText
         return text.ToString();
     }
 
+    /// <summary>
+    /// The reason of a loss of control by a loss of signal, from the name of the game SignalStatus: "Occluded" gives
+    /// "no signal, occluded". Connected and NotTracked do not explain a loss, so they give only "no signal".
+    /// </summary>
+    public static string SignalLoss(string? status) =>
+        status is null or "" or "Connected" or "NotTracked" ? "no signal" : "no signal, " + Words(status);
+
     /// <summary>A detail for the replay file, which keeps at most <paramref name="limit"/> characters.</summary>
     public static string? Clip(string? detail, int limit = 200)
     {

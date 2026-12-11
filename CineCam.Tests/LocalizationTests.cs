@@ -214,6 +214,21 @@ internal static class LocalizationTests
                 expect(UiText.Render(StoredEventText.Label("life-support-low", "low")).EndsWith("(knapp)"), "life support reason stayed English");
                 expect(UiText.Render(StoredEventText.Label("custom", "custom {0}##cue%")) == "custom (custom {0}##cue%)", "unknown detail changed");
             });
+            check("locale: a loss of control by a loss of signal names the signal status in both languages", () =>
+            {
+                UiText.Language = UiLanguage.German;
+                expect(EventText.SignalLoss("Occluded") == "no signal, occluded" && EventText.SignalLoss("OutOfRange") == "no signal, out of range",
+                    "the stored reason names the status in words");
+                expect(EventText.SignalLoss("Connected") == "no signal" && EventText.SignalLoss("NotTracked") == "no signal" && EventText.SignalLoss(null) == "no signal",
+                    "a status that does not explain the loss gives only no signal");
+                foreach (string status in new[] { "NoAntenna", "Lost", "OutOfRange", "Occluded", "RelayUnpowered", "Connected" })
+                {
+                    string reason = EventText.SignalLoss(status);
+                    string german = UiText.Render(StoredEventText.Describe(EventKind.ControlLost, reason));
+                    expect(german.StartsWith("kein Signal"), $"{status}: {german}");
+                }
+                expect(UiText.Render(StoredEventText.Label("control-lost", "no signal, occluded")).EndsWith("(kein Signal, verdeckt)"), "label");
+            });
             check("locale: persisted explosions translate known causes and keep captured part names", () =>
             {
                 UiText.Language = UiLanguage.German;

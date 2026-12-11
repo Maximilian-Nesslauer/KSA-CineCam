@@ -65,9 +65,12 @@ internal sealed class ReplayCrew : IDisposable
     /// <summary>
     /// The seated kittens of one recorded vehicle, by the rule of Vehicle.UpdateSeatedCrewRenderData with the
     /// model matrix of the replay. IVASeat.UpdateSeatedRenderable makes the KittenRenderable on its first call.
+    /// A recorded vehicle is no live Vehicle, so Program.ReceivesVesselReflectionProbe gets null and the kittens
+    /// take no reflection probe.
     /// </summary>
     public void DrawSeats(IViewport viewport, int frameIndex, IVASeat[] seats, in double4x4 matrixAsmb2Ego, double time)
     {
+        bool reflection = Program.ReceivesVesselReflectionProbe(viewport, null);
         foreach (IVASeat seat in seats)
         {
             if (!_seats.TryGetValue(seat, out Pose? pose))
@@ -75,7 +78,7 @@ internal sealed class ReplayCrew : IDisposable
             if (!ReferenceEquals(pose.Renderable, seat.Renderable))
                 Track(pose, seat.Renderable);
             double step = Advance(pose, time);
-            seat.UpdateSeatedRenderable(viewport, frameIndex, Math.Min(step, KittenClock.MaxDampingStep), in matrixAsmb2Ego);
+            seat.UpdateSeatedRenderable(viewport, frameIndex, Math.Min(step, KittenClock.MaxDampingStep), in matrixAsmb2Ego, reflection);
             Settle(pose, step);
         }
     }
