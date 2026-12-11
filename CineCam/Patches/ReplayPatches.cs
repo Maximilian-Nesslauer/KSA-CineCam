@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Reflection.Emit;
 using Brutal.GlfwApi;
 using CineCam.Director.Replay;
+using CineCam.Features.Assembly;
 using CineCam.Features.Replay;
 using HarmonyLib;
 using KSA;
@@ -37,7 +38,7 @@ internal static class ReplayPatches
                 [typeof(Part.Connection), typeof(Part.Connection.IConnector), typeof(double),
                     typeof(PoseChange).MakeByRefType(), typeof(string)], postfix: true);
             Patch(typeof(PartModelRenderer), nameof(PartModelRenderer.UpdateRenderData), nameof(BeforePartModels), draw);
-            Patch(typeof(Vehicle), nameof(Vehicle.UpdateRenderData), nameof(BeforeVehicleDraw), draw);
+            Patch(typeof(Vehicle), nameof(Vehicle.UpdateRenderData), nameof(BeforeLiveVehicleDraw), draw);
             Patch(typeof(Vehicle), nameof(Vehicle.UpdateExhaustLights), nameof(BeforeVehicleLights),
                 [typeof(Camera), typeof(IViewport)]);
             Patch(typeof(Vehicle), nameof(Vehicle.AddVolumetricExhaustInstances), nameof(BeforeLiveExhaust),
@@ -64,7 +65,7 @@ internal static class ReplayPatches
             // Live objects that Program draws outside Vehicle.UpdateRenderData. Without these
             // patches the replay works and the live objects stay visible.
             PatchOptional(typeof(KittenEva), nameof(KittenEva.UpdateRenderData), nameof(BeforeVehicleDraw), draw);
-            PatchOptional(typeof(Vehicle), nameof(Vehicle.UpdateParachuteRenderData), nameof(BeforeVehicleDraw), [typeof(IViewport)]);
+            PatchOptional(typeof(Vehicle), nameof(Vehicle.UpdateParachuteRenderData), nameof(BeforeLiveVehicleDraw), [typeof(IViewport)]);
             // Program.RenderViewport calls this for the controlled vehicle after it clears the mesh buckets of
             // the view, so the replay draws its kittens here in place of the live crew. Without this patch the
             // replay shows no kittens and the live crew stays visible.
@@ -236,8 +237,14 @@ internal static class ReplayPatches
 
     private static void BeforePartModels(IViewport __0, int __1)
     {
-        if (ReplaySession.Scene is not { } scene || !ReferenceEquals(__0, Program.MainViewport))
+        if (!ReferenceEquals(__0, Program.MainViewport))
             return;
+        if (ReplaySession.Scene is not { } scene)
+        {
+            AssemblyLive.Draw(__0, __1);
+            return;
+        }
+
         try
         {
             scene.DrawModels(__0, __1);
@@ -251,18 +258,23 @@ internal static class ReplayPatches
     private static bool BeforeVehicleDraw(IViewport __0) =>
         !ReplaySession.IsPlayingBack || !ReferenceEquals(__0, Program.MainViewport);
 
-    private static bool BeforeSeatedCrew(IViewport __0, int __1)
+    // The live assembly draws a split copy in place of one vehicle, so that vehicle and its parachutes are left out
+    // of the main viewport while the copy plays.
+    private static bool BeforeLiveVehicleDraw(Vehicle __instance, IViewport __0) =>
+        !ReferenceEquals(__0, Program.MainViewport) || !ReplaySession.IsPlayingBack && !AssemblyLive.Hides(__instance);
+
+    private static bool BeforeSeatedCrew(Vehicle __instance, IViewport __0, int __1)
     {
-        if (ReplaySession.Scene is not { } scene || !ReferenceEquals(__0, Program.MainViewport))
+        if (!ReferenceEquals(__0, Program.MainViewport))
             return true;
-        return false;
+        return ReplaySession.Scene == null && !AssemblyLive.Hides(__instance);
     }
 
-    private static bool BeforeVehicleLights(IViewport __1) =>
-        !ReplaySession.IsPlayingBack || !ReferenceEquals(__1, Program.MainViewport);
+    private static bool BeforeVehicleLights(Vehicle __instance, IViewport __1) =>
+        !ReferenceEquals(__1, Program.MainViewport) || !ReplaySession.IsPlayingBack && !AssemblyLive.Hides(__instance);
 
-    private static bool BeforeLiveExhaust(Camera __0) =>
-        !ReplaySession.IsPlayingBack || !ReferenceEquals(__0, Program.MainViewport.BaseCamera);
+    private static bool BeforeLiveExhaust(Vehicle __instance, Camera __0) =>
+        !ReferenceEquals(__0, Program.MainViewport.BaseCamera) || !ReplaySession.IsPlayingBack && !AssemblyLive.Hides(__instance);
 
     private static void BeforePlumes(VolumetricExhaustRenderer __instance)
     {

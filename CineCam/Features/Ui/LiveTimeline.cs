@@ -24,6 +24,9 @@ internal static class LiveTimeline
 
     private static bool _hidden;
 
+    /// <summary>True when the player hid the timeline down to its button.</summary>
+    public static bool IsCollapsed => _hidden;
+
     private static double _viewStart;
     private static double _viewSpan = 30.0;
     private static bool _fitPending = true;
@@ -384,7 +387,12 @@ internal static class LiveTimeline
 
         float x = textEnd + ConsoleStyle.TitlebarSignatureGapPx * 2f;
         float limit = fitX - gap;
+        if (live?.LaunchCountdown is { } countdown)
+            limit = DrawCountdownButtons(countdown, limit, buttonY, gap);
         BarParts.Clear();
+        if (live?.LaunchCountdown is { } shown)
+            BarParts.Add(new BarPart(UiText.Concat(UiText.MessageText("text.countdown_dock", "COUNTDOWN "), CountdownPanel.ClockLine(shown.View(live.Seconds))),
+                ConsoleStyle.PendingU32, true, 1, null, null));
         if (live != null)
             BarParts.Add(new BarPart(live.IsPaused ? UiText.Concat(UiText.MessageText("text.fd40e3d2bd6b", "PAUSED "), Seconds(live.Seconds)) : UiText.Concat(UiText.MessageText("text.b55d580627b9", "RUNNING "), Seconds(live.Seconds)),
                 live.IsPaused ? ConsoleStyle.PendingU32 : ConsoleStyle.PositiveU32, false, 0, null, null));
@@ -394,6 +402,31 @@ internal static class LiveTimeline
         DrawBarParts(x, limit, pos.Y, barHeight);
 
         ImGui.SetCursorScreenPos(new float2(pos.X + ConsoleStyle.ContentPaddingPx, pos.Y + barHeight + ConsoleStyle.ContentPaddingPx));
+    }
+
+    // The buttons of the launch countdown of the take, from the right edge to the left. Returns the new left edge.
+    private static float DrawCountdownButtons(Countdown.CountdownRun run, float right, float buttonY, float gap)
+    {
+        Director.Countdown.CountdownStatus status = run.Machine.Status;
+        var buttons = new List<(string Label, Director.Countdown.CountdownRequest Request, DockStyle.Kind Kind)>();
+        if (run.Machine.IsCounting)
+            buttons.Add((UiText.MessageText("text.countdown_status_abort", "ABORT"), Director.Countdown.CountdownRequest.Abort, DockStyle.Kind.Danger));
+        if (run.Machine.CanHold)
+            buttons.Add((UiText.MessageText("text.countdown_status_hold", "HOLD"), Director.Countdown.CountdownRequest.Hold, DockStyle.Kind.Plain));
+        else if (status == Director.Countdown.CountdownStatus.Hold)
+            buttons.Add((UiText.MessageText("text.0747c96a23db", "RESUME"), Director.Countdown.CountdownRequest.Resume, DockStyle.Kind.Positive));
+        if (run.Machine.CanStart)
+            buttons.Add((UiText.MessageText("text.countdown_ui_start_button", "START"), Director.Countdown.CountdownRequest.Start, DockStyle.Kind.Primary));
+        foreach (var (label, request, kind) in buttons)
+        {
+            right -= ConsoleWidgets.ButtonWidth(UiText.Visible(label).AsSpan());
+            ImGui.SetCursorScreenPos(new float2(right, buttonY));
+            if (DockStyle.Button(label, kind: kind, id: UiText.Concat("##countdown-dock-", label)))
+                TakeRunner.RequestCountdown(request);
+            right -= gap;
+        }
+
+        return right;
     }
 
     private static void DrawReplayHeader(TimelineLayout layout)

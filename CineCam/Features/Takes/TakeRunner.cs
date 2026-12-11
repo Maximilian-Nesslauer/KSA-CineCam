@@ -4,6 +4,7 @@ using Brutal.Logging;
 using Brutal.Numerics;
 using CineCam.Core;
 using CineCam.Director;
+using CineCam.Features.Look;
 using CineCam.Features.Replay;
 using CineCam.Features.Sound;
 using CineCam.Features.TimeOfDay;
@@ -28,6 +29,11 @@ internal static partial class TakeRunner
     private static bool _stopRequested;
     private static bool _reloadRequested;
     private static bool _requestedDry;
+    private static ShotFile? _requestedFile;
+    private static bool _requestedEndWhenAborted;
+    private static string? _startProblem;
+    private static bool _freeCameraRequested;
+    private static bool? _freeCameraWanted;
     private static PreviewState? _previewRequest;
     private static double? _pendingSpeed;
     private static EditRequest _editRequest;
@@ -50,14 +56,57 @@ internal static partial class TakeRunner
         return true;
     }
 
-    public static void RequestStart(string? takeName, bool dryRun = false)
+    public static void RequestStart(string? takeName, bool dryRun = false) => TryRequestStart(takeName, dryRun);
+
+    // False when the request is refused at once.
+    private static bool TryRequestStart(string? takeName, bool dryRun)
     {
         if (ReplaySession.IsPlayingBack || Refused(dryRun ? "dry run" : "take", CineCamPatches.CameraBlock))
-            return;
+            return false;
         _startRequested = true;
         _requestedDry = dryRun;
         _requestedTake = string.IsNullOrWhiteSpace(takeName) ? null : takeName.Trim();
+        _requestedFile = null;
+        _requestedEndWhenAborted = false;
+        return true;
     }
+
+    /// <summary>
+    /// Starts the default take of a file that the mod made, such as a launch sequence, without the file of the editor.
+    /// The take folder keeps a copy of it, as for any take.
+    /// </summary>
+    /// <param name="endWhenAborted">True ends the take when its launch countdown was aborted, see <see cref="Editing.LaunchSequence.AbortEnd"/>.</param>
+    /// <returns>False when the request is refused at once.</returns>
+    public static bool RequestStart(ShotFile file, bool endWhenAborted)
+    {
+        if (!TryRequestStart(file.DefaultTake.Name, dryRun: false))
+            return false;
+        _requestedFile = file;
+        _requestedEndWhenAborted = endWhenAborted;
+        return true;
+    }
+
+    /// <summary>
+    /// Gives the camera to the player while the take goes on (true), or back to the shots of the take (false), or
+    /// toggles it (null). The countdown, the assembly and the event log go on. An offline capture keeps its camera.
+    /// </summary>
+    public static void RequestFreeCamera(bool? free)
+    {
+        _freeCameraRequested = true;
+        _freeCameraWanted = free;
+    }
+
+    /// <summary>The file that the mod made of the last take that started from one, see <see cref="RequestStart(ShotFile, bool)"/>.</summary>
+    public static ShotFile? LastMadeFile { get; private set; }
+
+    /// <summary>
+    /// A file that the mod made, with the reason why its take did not start or ended before its last shot, for the
+    /// page that made the file, or null.
+    /// </summary>
+    public static (ShotFile File, string Text)? MadeFileNote { get; private set; }
+
+    /// <summary>True while the player moves the camera of a running take.</summary>
+    public static bool FreeCameraOn => _take is { FreeCamera: true };
 
     // The caller keeps the state object and moves the progress while the preview runs.
     public static void RequestPreview(PreviewState preview)
@@ -92,7 +141,7 @@ internal static partial class TakeRunner
         if (IsRunning)
             RequestStop();
         else
-            RequestStart(null);
+            RequestStart(takeName: null);
     }
 
     #endregion
@@ -140,6 +189,22 @@ internal static partial class TakeRunner
             return;
         }
 
+        if (take.FreeCamera && !take.IsPaused)
+        {
+            // The camera hook of the fixed camera does not run while the player moves the camera, so the take runs here.
+            take.LastTickFrame = _frame;
+            try
+            {
+                Tick(take, applyCamera: false);
+            }
+            catch (Exception ex)
+            {
+                Fail("the take tick", ex);
+            }
+
+            return;
+        }
+
         if (take.IsPaused)
         {
             // The free camera does not call the camera hook, so the pause keeps the take alive itself.
@@ -176,7 +241,7 @@ internal static partial class TakeRunner
     public static bool OnCameraFrame()
     {
         ActiveTake? take = _take;
-        if (take == null)
+        if (take == null || take.FreeCamera)
             return false;
 
         take.LastTickFrame = _frame;
@@ -253,16 +318,41 @@ internal static partial class TakeRunner
             _startRequested = false;
             string? name = _requestedTake;
             _requestedTake = null;
+            ShotFile? generated = _requestedFile;
+            _requestedFile = null;
+            bool endWhenAborted = _requestedEndWhenAborted;
+            _requestedEndWhenAborted = false;
             bool dry = _requestedDry;
             _requestedDry = false;
             if (Flow.IsCountingDown)
                 CancelReset("the player started the take");
+            _startProblem = null;
             if (_take != null)
+            {
                 DefaultCategory.Log.Warning("[CineCam] A take is running already. Stop it first.");
+                _startProblem = UiText.MessageText("text.1fcc30f7d576", "A take runs. Stop it first.");
+            }
             else if (Flow.IsActive)
+            {
                 DefaultCategory.Log.Warning("[CineCam] A reset runs. Start the take when it is done.");
+                _startProblem = UiText.MessageText("text.61c27e958661", "A reset runs. Wait until it is done.");
+            }
             else
-                Start(name, dry);
+            {
+                Start(name, dry, generated, endWhenAborted);
+            }
+
+            // The page that made the file asked in an earlier frame, so it learns here why the take did not start.
+            if (generated != null && !ReferenceEquals(LastMadeFile, generated))
+                MadeFileNote = (generated, _startProblem ?? UiText.MessageText("sequence.not_started", "The sequence did not start, see the log."));
+            _startProblem = null;
+        }
+
+        if (_freeCameraRequested)
+        {
+            _freeCameraRequested = false;
+            if (_take != null)
+                SetFreeCamera(_take, _freeCameraWanted ?? !_take.FreeCamera);
         }
 
         if (_previewRequest != null)
@@ -309,8 +399,9 @@ internal static partial class TakeRunner
         return ShotFileStore.Load(out path);
     }
 
-    private static void Start(string? takeName, bool dryRun)
+    private static void Start(string? takeName, bool dryRun, ShotFile? generated = null, bool endWhenAborted = false)
     {
+        long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         if (_take != null)
         {
             DefaultCategory.Log.Warning("[CineCam] A take is running already. Stop it first.");
@@ -323,6 +414,7 @@ internal static partial class TakeRunner
         if (SunWarp.IsRunning)
         {
             DefaultCategory.Log.Warning("[CineCam] The game time is moving to the sun elevation. Start the take when that is done.");
+            _startProblem = UiText.MessageText("text.1f91b0c1e717", "The game time moves to a sun elevation. Wait until it is done.");
             return;
         }
 
@@ -330,12 +422,14 @@ internal static partial class TakeRunner
         if (vehicle == null || vehicle.IsDisposed)
         {
             DefaultCategory.Log.Warning("[CineCam] A take needs a controlled vehicle in flight.");
+            _startProblem = UiText.MessageText("text.d2d6a7832312", "Select a vehicle in flight.");
             return;
         }
 
         if (Program.Editor != null)
         {
             DefaultCategory.Log.Warning("[CineCam] A take does not run in the vehicle editor.");
+            _startProblem = UiText.MessageText("text.d2d6a7832312", "Select a vehicle in flight.");
             return;
         }
 
@@ -344,7 +438,16 @@ internal static partial class TakeRunner
         bool fromEditor;
         try
         {
-            file = ResolveFile(out path, out fromEditor);
+            if (generated != null)
+            {
+                file = generated;
+                path = "(made by CineCam)";
+                fromEditor = true;
+            }
+            else
+            {
+                file = ResolveFile(out path, out fromEditor);
+            }
         }
         catch (ShotFileException ex)
         {
@@ -384,6 +487,7 @@ internal static partial class TakeRunner
         if (site == null)
         {
             DefaultCategory.Log.Error($"[CineCam] No site frame for the take: {siteNote}.");
+            _startProblem = UiText.Format("text.c9d1345a9863", $"No world point frame here: {siteNote}.");
             return;
         }
 
@@ -450,6 +554,7 @@ internal static partial class TakeRunner
             FlashPending = file.SyncFlash && !dryRun && offline == null,
             DryRun = dryRun,
             Offline = offline,
+            EndWhenAborted = endWhenAborted,
         };
 
         if (offline != null && !OfflineHooks.TryAcquire(PictureOwner.OfflineTake))
@@ -461,6 +566,11 @@ internal static partial class TakeRunner
 
         _take = active;
         _pendingMarks = 0;
+        if (generated != null)
+        {
+            LastMadeFile = generated;
+            MadeFileNote = null;
+        }
         try
         {
             if (file.HideUi && !dryRun)
@@ -482,12 +592,15 @@ internal static partial class TakeRunner
 
         ApiFeed.LiveStarted(active);
         if (!ReferenceEquals(_take, active)) return;
+        StartLaunchCountdown(active);
 
         V3 vehicleInSite = site.FromEcl(vehicle.GetPositionEcl());
         string siteText = string.Create(CultureInfo.InvariantCulture,
             $"{site.Id} on {site.Body.Id}, vehicle at up {vehicleInSite.X:F2} east {vehicleInSite.Y:F2} north {vehicleInSite.Z:F2} m");
         DefaultCategory.Log.Info($"[CineCam] {(dryRun ? "Dry run of take" : "Take")} \"{take.Name}\" started. Site: {siteNote}. {siteText}. Log folder: {(folder.Length == 0 ? "none" : folder)}");
-        WriteRow(active, "take", UiText.MessageText("text.cced28c6dc3f", "start"), $"take={take.Name}; dryRun={dryRun}; site={siteText}; rule={siteNote}; file={path}{(fromEditor ? " (unsaved copy)" : "")}; hideUi={file.HideUi}; syncFlash={file.SyncFlash}{(dryRun ? "" : $"; run={run}")}{ResetNoteFor(take)}");
+        WriteRow(active, "take", UiText.MessageText("text.cced28c6dc3f", "start"), $"take={take.Name}; dryRun={dryRun}; site={siteText}; rule={siteNote}; file={path}{(fromEditor ? " (unsaved copy)" : "")}; hideUi={file.HideUi}; syncFlash={file.SyncFlash}; hdr={HdrState.LogValue()}{(dryRun ? "" : $"; run={run}")}{ResetNoteFor(take)}");
+        if (offline != null && HdrState.Active)
+            WriteRow(active, "warning", "hdr", PictureHdr.Warning);
         if (offline != null)
             WriteRow(active, "take", "offline", string.Create(CultureInfo.InvariantCulture, $"fps={offline.Fps}; frames={offline.FramesFolder}; grab={OfflineHooks.GrabName(offline.Grab)}; exactApsides={take.ExactApsides}"));
         if (take.PauseAt is double pauseAt)
@@ -495,6 +608,7 @@ internal static partial class TakeRunner
                 ? "an offline capture does not pause, so the pause time of the take has no effect"
                 : string.Create(CultureInfo.InvariantCulture, $"the run pauses for an edit at {pauseAt:F1} s"));
 
+        long recordStart = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!dryRun && CineCamSettings.ExperimentalReplay && CineCamSettings.RecordWithTake && !ReplaySession.IsRecording)
         {
             string? why = ReplaySession.BeginTakeRecording(take.Name);
@@ -503,7 +617,10 @@ internal static partial class TakeRunner
                 DefaultCategory.Log.Warning($"[CineCam] The flight does not record with the take: {why}");
         }
 
+        double recordMs = System.Diagnostics.Stopwatch.GetElapsedTime(recordStart).TotalMilliseconds;
         StartSound(active);
+        DefaultCategory.Log.Info(FormattableString.Invariant(
+            $"[CineCam] The start of take \"{take.Name}\" took {System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds:F1} ms, the start of the recording {recordMs:F1} ms of it."));
 
         // With the sim stopped no event can come, so the take would wait for ever. A menu pause
         // sets the speed to 0 again in the same frame.
@@ -569,7 +686,9 @@ internal static partial class TakeRunner
         if (take == null)
             return;
         _take = null;
+        EndLaunchCountdown(take);
         ReplaySession.EndTakeRecording();
+        EndAssembly();
 
         try
         {
@@ -616,9 +735,9 @@ internal static partial class TakeRunner
             DefaultCategory.Log.Error($"[CineCam] The sim speed could not be reset: {ex.Message}");
         }
 
-        // Restore switches the saved mode back only from the fixed mode, and a pause left the
-        // camera in the free mode.
-        if (wasPaused)
+        // Restore switches the saved mode back only from the fixed mode, and a pause or the camera of
+        // the player left the camera in the free mode.
+        if (wasPaused || take.FreeCamera && Program.MainViewport.Mode == CameraMode.Free)
         {
             try
             {
@@ -678,6 +797,12 @@ internal static partial class TakeRunner
         _previewRequest = null;
         _requestedTake = null;
         _requestedDry = false;
+        _requestedFile = null;
+        _requestedEndWhenAborted = false;
+        LastMadeFile = null;
+        MadeFileNote = null;
+        _freeCameraRequested = false;
+        _freeCameraWanted = null;
         _pendingSpeed = null;
         _editRequest = EditRequest.None;
         ShutdownReset();
@@ -768,8 +893,37 @@ internal static partial class TakeRunner
         return take.Preview == null ? marks : 0;
     }
 
+    private static void SetFreeCamera(ActiveTake take, bool free)
+    {
+        if (take.FreeCamera == free)
+            return;
+        if (free && (take.Preview != null || take.Offline != null || take.IsPaused))
+        {
+            DefaultCategory.Log.Warning("[CineCam] The camera stays with the take: a shot preview, an offline capture and a paused take keep their camera.");
+            return;
+        }
+
+        try
+        {
+            if (free)
+                take.Camera.BeginFree();
+            else
+                take.Camera.EndFree();
+        }
+        catch (Exception ex)
+        {
+            Fail("the camera switch", ex);
+            return;
+        }
+
+        take.FreeCamera = free;
+        take.LastTickFrame = _frame;
+        WriteRow(take, "marker", "camera", free ? "the player moves the camera" : "the shots of the take move the camera again");
+        DefaultCategory.Log.Info(free ? "[CineCam] The player moves the camera, and the take goes on." : "[CineCam] The shots of the take move the camera again.");
+    }
+
     // Returns true when the camera was set.
-    private static bool Tick(ActiveTake take)
+    private static bool Tick(ActiveTake take, bool applyCamera = true)
     {
         if (take.IsPaused)
             return false;
@@ -795,16 +949,20 @@ internal static partial class TakeRunner
         if (!ReferenceEquals(_take, take)) return false;
 
         CameraPose pose = frame.Pose ?? take.HoldPose;
-        take.Camera.Apply(take.Site, pose);
+        CameraPose? assemblyPose = TickAssembly(take, t);
+        if (!ReferenceEquals(_take, take)) return false;
+        if (applyCamera)
+            take.Camera.Apply(take.Site, assemblyPose ?? pose);
 
-        if (frame.Finished)
+        string? end = frame.Finished ? "the last shot is done" : AbortEnd(take);
+        if (end != null)
         {
             // The picture of this frame is made after the camera hook, so an offline take ends
             // only after it is saved.
             if (take.Offline != null)
-                take.Offline.EndAfterPicture = "the last shot is done";
+                take.Offline.EndAfterPicture = end;
             else
-                End("the last shot is done");
+                End(end);
         }
 
         return true;
@@ -976,6 +1134,9 @@ internal static partial class TakeRunner
                 WriteRow(take, "marker", "hideUi", "the game interface is hidden", t);
             }
         }
+
+        TickLaunchCountdown(take, t, frame);
+        if (!ReferenceEquals(_take, take)) return;
 
         foreach (int index in frame.StartedShots)
         {

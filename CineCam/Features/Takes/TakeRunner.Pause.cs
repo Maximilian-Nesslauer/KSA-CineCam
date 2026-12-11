@@ -82,6 +82,8 @@ internal static partial class TakeRunner
                 Program.ConsoleWindow?.EnableMessageFading();
             }
 
+            // The pause has the free camera of its own, and the resume gives the camera back to the shots.
+            take.FreeCamera = false;
             take.Camera.BeginFree();
             ApiFeed.SyncInterface();
             int shot = take.LastFrame?.ShotIndex ?? -1;

@@ -10,7 +10,7 @@ namespace CineCam.Features.Ui;
 internal static class QuickPanel
 {
     private static readonly QuickMode[] Modes =
-        [QuickMode.Flyby, QuickMode.Chase, QuickMode.Orbit, QuickMode.Onboard, QuickMode.GroundTracker];
+        [QuickMode.Flyby, QuickMode.Chase, QuickMode.Orbit, QuickMode.Onboard, QuickMode.GroundTracker, QuickMode.Assembly];
 
     private static readonly double[] Speeds = [1.0, 0.5, 0.25, 0.1];
 
@@ -25,9 +25,12 @@ internal static class QuickPanel
 
         DrawModes(running);
         DrawState(running);
+        DrawAssemblyElsewhere();
         DrawModeSettings(_shown, running);
         DrawPicture(_shown);
         DrawSlowMotion();
+        CountdownPanel.DrawQuick();
+        LaunchSequencePanel.DrawQuick();
         ImGui.Dummy(new float2(0f, 6f * Widgets.Scale));
         Widgets.Muted(UiText.MessageText("text.652646332f55", "For a planned sequence of cameras, use the Editor."));
     }
@@ -74,6 +77,16 @@ internal static class QuickPanel
             Widgets.Muted(UiText.MessageText("text.6959e0167014", "Off. Click a camera to start it. A take, a shot preview or a replay stops it."));
         if (QuickCamera.Status.Length > 0 && !(running is QuickMode on && QuickCamera.Status == UiText.Format("text.dded112742f6", $"{QuickCamera.Describe(on)} on.")))
             Widgets.Muted(QuickCamera.Status);
+    }
+
+    // An assembly that plays under another camera or without a quick camera can be ended from every page.
+    private static void DrawAssemblyElsewhere()
+    {
+        if (!QuickCamera.AssemblyPlays || _shown == QuickMode.Assembly)
+            return;
+        Widgets.StatusLine(UiText.Format("text.4b476200e719", $"The assembly plays: {QuickCamera.AssemblyElapsed:F0} of {QuickCamera.AssemblyDuration:F0} s."), Widgets.MutedColor);
+        if (Widgets.Button(UiText.MessageText("assembly.quick_end", "END ASSEMBLY")))
+            QuickCamera.RequestAssemblyEnd();
     }
 
     private static void DrawModeSettings(QuickMode mode, QuickMode? running)
@@ -148,6 +161,21 @@ internal static class QuickPanel
                     o.OnboardTowardNose = nose;
                 break;
             }
+            case QuickMode.Assembly:
+            {
+                string? block = QuickCamera.StartBlock(QuickMode.Assembly);
+                if (Widgets.Button(UiText.MessageText("assembly.quick_again", "BUILD AGAIN"), block == null, block))
+                    QuickCamera.RequestAssemblyAgain();
+                Widgets.SameLine();
+                bool plays = QuickCamera.AssemblyPlays;
+                if (Widgets.Button(UiText.MessageText("assembly.quick_end", "END ASSEMBLY"), plays, plays ? null : UiText.MessageText("assembly.quick_none", "No assembly plays.")))
+                    QuickCamera.RequestAssemblyEnd();
+                if (plays)
+                    Widgets.StatusLine(UiText.Format("text.4b476200e719", $"The assembly plays: {QuickCamera.AssemblyElapsed:F0} of {QuickCamera.AssemblyDuration:F0} s."), Widgets.MutedColor);
+                Widgets.Muted(UiText.MessageText("assembly.quick_help", "Builds a copy of the vehicle piece by piece, as in an assembly building, while the real vehicle stays where it is. The camera follows the piece that moves and the stack that it joins, and ends on a three-quarter view of the whole vehicle. The zoom and field of view settings do not apply. A take does the same with an assembly in its Take setup."));
+                Widgets.Muted(UiText.MessageText("assembly.quick_takeover", "To take over the camera, choose another quick camera, press STOP or change the camera mode of the game: the assembly plays on. Choose Assembly again to get its camera back."));
+                break;
+            }
             case QuickMode.GroundTracker:
             {
                 double distance = o.TrackerDistance;
@@ -218,6 +246,7 @@ internal static class QuickPanel
         QuickMode.Orbit => UiText.MessageText("text.1b21a02218ae", "Circles the vehicle with a level horizon."),
         QuickMode.Onboard => UiText.MessageText("text.c81b2ea4c826", "A camera on a part of the vehicle that looks along the stack."),
         QuickMode.GroundTracker => UiText.MessageText("text.c69ed40a012f", "A long lens on the ground that follows the vehicle, like a launch tracking camera."),
+        QuickMode.Assembly => UiText.MessageText("assembly.quick_explain", "Shows how the vehicle is built, piece by piece, with an automatic camera."),
         _ => "",
     };
 }

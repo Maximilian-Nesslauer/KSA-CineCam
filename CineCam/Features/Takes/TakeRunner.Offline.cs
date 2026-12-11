@@ -110,6 +110,7 @@ internal static partial class TakeRunner
             }
 
             Advance(offline, ref currentPlayerTime, ref dtPlayer, step);
+            CheckSimStep(take, offline);
             offline.StepFrame = _frame;
             offline.Pending = true;
             offline.Rendered = false;
@@ -182,7 +183,7 @@ internal static partial class TakeRunner
         if (offline.WarnedSlowSim)
             return;
         double fraction = Universe.GetAchivedSpeedFraction();
-        if (fraction >= 0.99)
+        if (fraction >= 0.95)
             return;
         offline.WarnedSlowSim = true;
         string text = UiText.Format("text.cea757c36ee0", $"The game reached only {fraction:P0} of the commanded sim speed, because the vehicle solver is slow. The video may run slower than the speed track says.");

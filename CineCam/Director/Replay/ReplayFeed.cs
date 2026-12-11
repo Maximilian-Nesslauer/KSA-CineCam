@@ -1,12 +1,19 @@
 namespace CineCam.Director.Replay;
 
-public enum FeedKind { Event, Cue }
-
-/// <summary>A flight event or a cue of a plan at its take time. <see cref="Index"/> is the action index of a cue, -1 for an event.</summary>
-public sealed record FeedItem(FeedKind Kind, string Name, double TakeSeconds, int Index);
+/// <summary>The order of the kinds is the order of the items of one time.</summary>
+public enum FeedKind { Event, Countdown, Cue }
 
 /// <summary>
-/// The flight events and the cues that a replay passes when it plays from one take time to the next. Both come
+/// A flight event, a countdown step or a cue of a plan at its take time. <see cref="Index"/> is the action index of a
+/// cue, the order of a countdown step in its track and -1 for an event. <see cref="Value"/> is the countdown value of a step.
+/// </summary>
+public sealed record FeedItem(FeedKind Kind, string Name, double TakeSeconds, int Index)
+{
+    public double Value { get; init; }
+}
+
+/// <summary>
+/// The flight events, the countdown steps and the cues that a replay passes when it plays from one take time to the next. Both come
 /// from the plan, which knows their exact times before the replay plays, so the play gives each one once, in the
 /// order of time, whatever the frame rate.
 /// </summary>
@@ -14,7 +21,7 @@ public static class ReplayFeed
 {
     /// <summary>
     /// The items after <paramref name="from"/> up to and including <paramref name="to"/>, in the order of time
-    /// and with the events before the cues of the same time. With <paramref name="includeFrom"/> an item at
+    /// and at one time the events first, then the countdown steps, then the cues. With <paramref name="includeFrom"/> an item at
     /// <paramref name="from"/> counts too, for a play that starts at the take start, where a live take sees the
     /// events of its first frame.
     /// </summary>
@@ -27,6 +34,17 @@ public static class ReplayFeed
         {
             if (Inside(time, from, to, includeFrom))
                 items.Add(new FeedItem(FeedKind.Event, name, time, -1));
+        }
+
+        if (plan.Countdown is { } countdown)
+        {
+            int index = 0;
+            foreach (Countdown.CountdownStep step in countdown.Track.Steps)
+            {
+                if (Inside(step.Time, from, to, includeFrom))
+                    items.Add(new FeedItem(FeedKind.Countdown, step.Name, step.Time, index) { Value = step.Value });
+                index++;
+            }
         }
 
         AddCues(plan, items, time => Inside(time, from, to, includeFrom));

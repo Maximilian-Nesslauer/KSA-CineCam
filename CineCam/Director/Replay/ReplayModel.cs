@@ -29,9 +29,22 @@ public sealed record ReplayFlight(string GameVersion, string SystemId, string Bo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<ReplayDestruction>? Destructions { get; init; }
 
+    /// <summary>
+    /// The steps of the launch countdowns that ran while the flight recorded, in time order, or null. A reader
+    /// that does not know the member skips it, so the steps never go into <see cref="Events"/>.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ReplayCountdownStep>? Countdown { get; init; }
+
     [JsonIgnore]
     public int FormatVersion { get; init; } = ReplayFile.CurrentVersion;
 }
+
+/// <summary>
+/// <see cref="Step"/> is a name of <see cref="Countdown.CountdownSteps"/>, the time is recording time and
+/// <see cref="Value"/> the countdown value, negative before T-0.
+/// </summary>
+public sealed record ReplayCountdownStep(double Time, string Step, double Value);
 
 public sealed record ReplayFollow(double Time, int ActorId);
 

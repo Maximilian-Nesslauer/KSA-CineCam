@@ -188,6 +188,9 @@ internal static partial class ReplaySession
 
     public static void ObserveSplit(Vehicle source, Vehicle child) => _recorder?.Split(source, child);
 
+    /// <summary>Adds a step of a launch countdown to the flight that records, if one records.</summary>
+    public static void AddCountdownStep(string step, double value, double secondsAgo) => _recorder?.AddCountdown(step, value, secondsAgo);
+
     /// <summary>An explosion volume that the game made. The volumes that a replay makes are not recorded.</summary>
     public static void ObserveExplosion(ExplosionVolumeTemplate template, Celestial parent, Brutal.Numerics.double3 positionCcf,
         Brutal.Numerics.double3 velocityCcf, float intensity, float ambientPressurePa, int seed,

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using CineCam.Director.Assembly;
 
 namespace CineCam.Director;
 
@@ -9,7 +10,7 @@ namespace CineCam.Director;
 /// fields it does not know. The writer uses a fixed field order and indents every object, but
 /// writes a vector or a trigger on one line. Comments of the source text are not kept.
 /// </summary>
-public static class ShotFileJson
+public static partial class ShotFileJson
 {
     #region Reading
 
@@ -53,7 +54,7 @@ public static class ShotFileJson
         return Parse(text);
     }
 
-    private sealed class Reader
+    private sealed partial class Reader
     {
         private readonly List<string> _warnings = new();
         private ShotFile _file = new();
@@ -250,6 +251,70 @@ public static class ShotFileJson
             return picture;
         }
 
+        private TakeAssembly ReadAssembly(Obj obj)
+        {
+            var assembly = new TakeAssembly
+            {
+                At = ReadTrigger(obj, "at"),
+                TargetDuration = obj.OptNum("targetDuration", TakeAssembly.MinTargetDuration, TakeAssembly.MaxTargetDuration),
+                Erect = obj.OptEnum<ErectMode>("erect") ?? ErectMode.Auto,
+                HideVehicle = obj.OptBool("hideVehicle") ?? true,
+                Camera = obj.OptEnum<AssemblyCameraMode>("camera") ?? AssemblyCameraMode.Shots,
+                Crane = obj.OptBool("crane") ?? true,
+            };
+            // The assembly plays on the pad, and its clock starts at the event or after it, live and in a replay, so a
+            // negative delay of a predictable event would only be ignored there.
+            if (assembly.At.Kind == TriggerKind.Event && assembly.At.Delay < 0.0)
+            {
+                _warnings.Add(UiText.WithPrefix(obj.Child("at") + ": ", UiText.MessageText("assembly.json_delay", "an assembly starts at its event or after it, so the delay was set to 0")));
+                assembly.At.Delay = 0.0;
+            }
+
+            string? bay = obj.OptString("bay");
+            if (bay != null && !bay.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TakeAssembly.TryParseBay(bay, out _))
+                    throw new ShotFileException(obj.Child("bay"), UiText.MessageText("assembly.bay_rule", "expected \"+y\", \"-y\", \"+z\", \"-z\" or \"auto\""));
+                assembly.Bay = bay.Trim().ToLowerInvariant() switch { "y" => "+y", "z" => "+z", string named => named };
+            }
+
+            if (obj.TryGet("pieces", out JsonElement pieces))
+                assembly.Pieces = ReadPieceSettings(pieces, obj.Child("pieces"));
+            obj.CollectExtras(assembly.Extras);
+            return assembly;
+        }
+
+        private static List<AssemblyPieceSetting> ReadPieceSettings(JsonElement list, string path)
+        {
+            if (list.ValueKind != JsonValueKind.Array)
+                throw new ShotFileException(path, UiText.MessageText("assembly.pieces_rule", "expected a list of piece settings, each with the \"key\" of its piece"));
+            var settings = new List<AssemblyPieceSetting>();
+            int index = 0;
+            foreach (JsonElement item in list.EnumerateArray())
+            {
+                var obj = new Obj(item, UiText.Format("", $"{path}[{index}]"));
+                string key = obj.OptString("key")?.Trim() ?? "";
+                if (key.Length == 0)
+                    throw new ShotFileException(obj.Child("key"), UiText.MessageText("assembly.piece_key", "a piece setting needs the key of its piece, for example \"12:FuelTank\""));
+                double? order = obj.OptNum("order", 0.0, 100000.0);
+                if (order.HasValue && order.Value != Math.Floor(order.Value))
+                    throw new ShotFileException(obj.Child("order"), UiText.MessageText("assembly.piece_order", "expected a whole number from 0"));
+                var setting = new AssemblyPieceSetting
+                {
+                    Key = key,
+                    Order = order.HasValue ? (int)order.Value : null,
+                    Motion = obj.OptEnum<PieceMotion>("motion") ?? PieceMotion.Auto,
+                    Skip = obj.OptBool("skip") ?? false,
+                    Pace = obj.OptNum("pace", AssemblyPieceSetting.MinPace, AssemblyPieceSetting.MaxPace) ?? 1.0,
+                };
+                obj.CollectExtras(setting.Extras);
+                settings.Add(setting);
+                index++;
+            }
+
+            return settings;
+        }
+
         private Take ReadTake(Obj obj, bool requireName)
         {
             var take = new Take();
@@ -288,8 +353,12 @@ public static class ShotFileJson
                 take.Sound = ReadSound(new Obj(sound, obj.Child("sound")));
             if (obj.TryGet("picture", out JsonElement picture))
                 take.Picture = ReadPicture(new Obj(picture, obj.Child("picture")));
+            if (obj.TryGet("assembly", out JsonElement assembly))
+                take.Assembly = ReadAssembly(new Obj(assembly, obj.Child("assembly")));
             take.ExactApsides = obj.OptBool("exactApsides") ?? false;
             take.PauseAt = obj.OptNum("pauseAt", 0.0, Take.MaxPauseAt, minExclusive: true);
+            if (obj.TryGet("countdown", out JsonElement countdown))
+                take.Countdown = ReadCountdown(new Obj(countdown, obj.Child("countdown")));
 
             if (!obj.TryGet("camera", out JsonElement camera) || camera.ValueKind != JsonValueKind.Array)
                 throw new ShotFileException(obj.Child("camera"), UiText.MessageText("text.a2d91b91d49e", "expected a list of shots"));
@@ -950,10 +1019,41 @@ public static class ShotFileJson
             json.EndObject();
         }
 
+        if (take.Assembly is { } assembly)
+        {
+            json.Key("assembly").BeginObject();
+            WriteTrigger(json, assembly.At);
+            if (assembly.TargetDuration is double target)
+                json.Key("targetDuration").Num(target);
+            if (assembly.Erect != ErectMode.Auto)
+                json.Key("erect").Str(Lower(assembly.Erect.ToString()));
+            if (assembly.Bay != null)
+                json.Key("bay").Str(assembly.Bay);
+            if (!assembly.HideVehicle)
+                json.Key("hideVehicle").Bool(false);
+            if (assembly.Camera != AssemblyCameraMode.Shots)
+                json.Key("camera").Str(Lower(assembly.Camera.ToString()));
+            if (!assembly.Crane)
+                json.Key("crane").Bool(false);
+            List<AssemblyPieceSetting> pieces = assembly.Pieces.Where(p => !p.IsDefault).ToList();
+            if (pieces.Count > 0)
+            {
+                json.Key("pieces").BeginArray();
+                foreach (AssemblyPieceSetting piece in pieces)
+                    json.Item().Raw(PieceSettingText(piece));
+                json.EndArray();
+            }
+
+            WriteExtras(json, assembly.Extras);
+            json.EndObject();
+        }
+
         if (take.ExactApsides)
             json.Key("exactApsides").Bool(true);
         if (take.PauseAt is double pauseAt)
             json.Key("pauseAt").Num(pauseAt);
+        if (take.Countdown is { } countdown)
+            WriteCountdown(json, countdown);
     }
 
     private static void WriteTrack(JsonOut json, Take take)
@@ -1136,6 +1236,23 @@ public static class ShotFileJson
             if (pair.Key != written)
                 json.Key(pair.Key).Raw(pair.Value.GetRawText());
         }
+    }
+
+    // One piece setting goes on one line, because a list of them reads like the order list of the editor.
+    private static string PieceSettingText(AssemblyPieceSetting piece)
+    {
+        var text = new StringBuilder("{ \"key\": ").Append(JsonOut.Quote(piece.Key));
+        if (piece.Order is int order)
+            text.Append(", \"order\": ").Append(order.ToString(CultureInfo.InvariantCulture));
+        if (piece.Motion != PieceMotion.Auto)
+            text.Append(", \"motion\": ").Append(JsonOut.Quote(Lower(piece.Motion.ToString())));
+        if (piece.Skip)
+            text.Append(", \"skip\": true");
+        if (piece.Pace != 1.0)
+            text.Append(", \"pace\": ").Append(Number(piece.Pace));
+        foreach (KeyValuePair<string, JsonElement> pair in piece.Extras)
+            text.Append(", ").Append(JsonOut.Quote(pair.Key)).Append(": ").Append(pair.Value.GetRawText());
+        return text.Append(" }").ToString();
     }
 
     private static string VecText(V3 v) => UiText.Format("", $"[{Number(v.X)}, {Number(v.Y)}, {Number(v.Z)}]");

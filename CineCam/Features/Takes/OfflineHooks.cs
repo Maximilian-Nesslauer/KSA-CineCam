@@ -32,6 +32,18 @@ internal static class OfflineHooks
 
     public static bool Available { get; set; }
 
+    /// <summary>
+    /// Runs before a clean grab is requested and after it ends, for the part highlights that the interface leaves on the
+    /// vehicle. The clean picture has no interface, so a highlight of a window would show without its window.
+    /// </summary>
+    public static Action? CleanGrabStarts { get; set; }
+
+    /// <summary>The argument is false when the interface was drawn during the grab, so the held colours are out of date.</summary>
+    public static Action<bool>? CleanGrabEnds { get; set; }
+
+    private static bool _grabHolds;
+    private static bool _holdSeenInterface;
+
     /// <summary>True when the prefix of ScreenshotCapture.OnPostRender is in place, so a failed grab is known at once.</summary>
     public static bool Detects { get; set; }
 
@@ -87,6 +99,8 @@ internal static class OfflineHooks
         _expecting = true;
         _cleanCapture = grab == CaptureGrab.Clean ? Capture() : null;
         _drawUiAfterGrab = grab == CaptureGrab.Clean ? GameProgram.DrawUI : null;
+        if (grab == CaptureGrab.Clean)
+            StartHold();
         Request(1, grab == CaptureGrab.Clean ? "" : "ui");
         return true;
     }
@@ -96,7 +110,15 @@ internal static class OfflineHooks
         AfterGrab();
         _cleanCapture = Capture();
         _drawUiAfterGrab = GameProgram.DrawUI;
+        StartHold();
         Request(scale, FormattableString.Invariant($"warm={warmFrames}"));
+    }
+
+    private static void StartHold()
+    {
+        _grabHolds = true;
+        _holdSeenInterface = false;
+        CleanGrabStarts?.Invoke();
     }
 
     private static void Request(int scale, string flags)
@@ -142,6 +164,11 @@ internal static class OfflineHooks
         if (_cleanCapture?.IsActive == true)
             return;
         _cleanCapture = null;
+        if (_grabHolds)
+        {
+            _grabHolds = false;
+            CleanGrabEnds?.Invoke(!_holdSeenInterface);
+        }
         if (_drawUiAfterGrab is not bool shown)
             return;
         _drawUiAfterGrab = null;
@@ -190,6 +217,8 @@ internal static class OfflineHooks
     public static void PostRenderPrefix(ScreenshotCapture __instance)
     {
         PostRenderCount++;
+        if (_grabHolds && GameProgram.DrawUI)
+            _holdSeenInterface = true;
         if (!_expecting)
             return;
         try

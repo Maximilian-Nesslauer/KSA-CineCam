@@ -17,6 +17,9 @@ internal static partial class AutotestRunner
 {
     public const string Variable = "CINECAM_AUTOTEST";
 
+    // "countdown", "assembly", "demo" and "regression" run the scenario of that name instead of takes A and B alone.
+    public const string ScenarioVariable = "CINECAM_AUTOTEST_SCENARIO";
+
     private const double LoadTimeoutSeconds = 300.0;
     private const double NoContactTeleportSeconds = 30.0;
     private const double NoContactFailSeconds = 90.0;
@@ -36,6 +39,15 @@ internal static partial class AutotestRunner
         StartB,
         RunB,
         EndB,
+        Countdown,
+        AsmDestroy,
+        AsmSpawn,
+        AsmSun,
+        AsmExport,
+        AsmRun,
+        AsmEnd,
+        Demo,
+        Regression,
         Exiting,
     }
 
@@ -49,6 +61,10 @@ internal static partial class AutotestRunner
     private static long _frame;
     private static long _phaseFrame;
     private static double _phaseSeconds;
+    private static readonly Stopwatch _frameWatch = new();
+
+    // The real time of the last frame without the work of the self test.
+    private static double _frameMs;
     private static string? _failure;
     private static readonly Report _report = new();
 
@@ -72,6 +88,7 @@ internal static partial class AutotestRunner
             };
             _clock = Stopwatch.StartNew();
             Log($"Autotest starts. Result folder: {_root}");
+            ReadScenario();
             // The test runs in the frame hook and drives takes, so without the hooks only the
             // watchdog can end the game.
             if (CineCamPatches.CameraBlock is { } block)
@@ -82,6 +99,7 @@ internal static partial class AutotestRunner
             else
             {
                 _active = true;
+                SetupCountdown();
                 // The real-time take checks the sound file, without a change of the settings file.
                 TakeRunner.SoundOverride = true;
             }
@@ -110,6 +128,7 @@ internal static partial class AutotestRunner
         if (!_active || _finished)
             return;
         MarkFrame();
+        _frameMs = _frameWatch.Elapsed.TotalMilliseconds;
         _frame++;
         lock (Gate)
         {
@@ -123,6 +142,10 @@ internal static partial class AutotestRunner
                 Fail($"exception in the test: {ex.Message}");
             }
         }
+
+        // The frame time counts from the end of the work of the test, so an export or a file that the test writes is
+        // not a hitch of the game.
+        _frameWatch.Restart();
     }
 
     private static string Inv(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
@@ -216,13 +239,30 @@ internal static partial class AutotestRunner
                 if (FramesInPhase >= EndFrames)
                 {
                     FinishB();
-                    FinishRun();
+                    if (_regression)
+                        ResumeRegression();
+                    else
+                        FinishRun();
                 }
 
+                break;
+            case Phase.Countdown:
+                StepCountdown();
+                if (_regression)
+                    WatchReset();
+                break;
+            case Phase.Demo:
+                StepDemo();
+                break;
+            case Phase.Regression:
+                StepRegression();
                 break;
             case Phase.Exiting:
                 if (FramesInPhase >= EndFrames && !OfflineHooks.IsBusy && !GameSoundRecorder.IsFinalizing)
                     Exit();
+                break;
+            default:
+                StepAssembly();
                 break;
         }
     }
@@ -279,7 +319,15 @@ internal static partial class AutotestRunner
         if (FramesInPhase < SettleFrames || vehicle.GetSurfaceSpeed() > 1.0 && SecondsInPhase < NoContactFailSeconds)
             return;
         Log(Inv($"The vehicle stands on the ground: {vehicle.Situation}, speed {vehicle.GetSurfaceSpeed():F2} m/s, sim speed {Universe.GetSimulationSpeed():0.###}"));
-        SetPhase(Phase.StartA);
+        if (_countdown)
+        {
+            SetPhase(Phase.Countdown);
+            SetCdPhase(CdPhase.Next);
+        }
+        else
+        {
+            SetPhase(AfterSettle());
+        }
     }
 
     private static void TeleportToPad(Vehicle vehicle)
@@ -405,9 +453,14 @@ internal static partial class AutotestRunner
     {
         var thread = new Thread(() =>
         {
-            const double noFrameSeconds = 120.0;
+            // The end of a long offline capture can hold the main thread while the recording is flushed to the disk
+            // behind gigabytes of pictures, so the demo scenario waits longer for a frame.
+            double noFrameSeconds = _demo ? 600.0 : _regression ? 300.0 : 120.0;
             const double noFirstFrameSeconds = 600.0;
-            const double totalSeconds = 1200.0;
+            // The countdown scenario plays many takes and a render, and the assembly scenario captures one long take
+            // at 30 pictures a second, so both may run longer. The demo scenario captures a long take and renders it again.
+            // The regression scenario runs the stages of all of them in one game.
+            double totalSeconds = _demo ? 7200.0 : _regression ? 5400.0 : _countdown || _assemblyScenario ? 2700.0 : 1200.0;
             double nextAsk = 0.0;
             while (!_finished)
             {
@@ -418,7 +471,7 @@ internal static partial class AutotestRunner
                 if (_refused)
                     reason = "the self test cannot run on this game build";
                 else if (now > totalSeconds)
-                    reason = "the test ran for 20 minutes";
+                    reason = $"the test ran for {totalSeconds / 60.0:F0} minutes";
                 else if (last < 0 && now > noFirstFrameSeconds)
                     reason = "no frame came in 10 minutes after the start";
                 else if (last >= 0 && now - last / 1000.0 > noFrameSeconds)

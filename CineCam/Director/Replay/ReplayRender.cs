@@ -122,8 +122,11 @@ public readonly record struct ReplayRenderProgress(int Done, int Total, double E
     }
 }
 
-/// <summary>The video seconds go to the column realSeconds.</summary>
-public sealed record ReplayRenderRow(double VideoSeconds, double TakeSeconds, int Picture, string Kind, string Name, string Detail);
+/// <summary>The video seconds go to the column realSeconds. <see cref="Value"/> is the countdown value of a countdown step.</summary>
+public sealed record ReplayRenderRow(double VideoSeconds, double TakeSeconds, int Picture, string Kind, string Name, string Detail)
+{
+    public double? Value { get; init; }
+}
 
 /// <summary>
 /// Writes the format of the log of a live take, so the marker tool works on it. The event rows come from
@@ -178,12 +181,19 @@ public static class ReplayRenderLog
         {
             double video = Math.Max(item.TakeSeconds - job.Start, 0.0);
             int picture = Math.Min(ReplayRenderJob.PictureAt(video, job.Fps), job.Total);
-            string detail = item.Kind == FeedKind.Cue
-                ? UiText.Format("", $"actions[{item.Index}]; takeSeconds={item.TakeSeconds:F3}")
-                : UiText.Format("", $"takeSeconds={item.TakeSeconds:F3}");
-            if (item.Kind != FeedKind.Cue && details != null && details.TryGetValue(item.Name, out string? recorded))
+            string detail = item.Kind switch
+            {
+                FeedKind.Cue => UiText.Format("", $"actions[{item.Index}]; takeSeconds={item.TakeSeconds:F3}"),
+                FeedKind.Countdown => UiText.Format("", $"value={item.Value:F3}; takeSeconds={item.TakeSeconds:F3}"),
+                _ => UiText.Format("", $"takeSeconds={item.TakeSeconds:F3}"),
+            };
+            if (item.Kind == FeedKind.Event && details != null && details.TryGetValue(item.Name, out string? recorded))
                 detail = UiText.Concat(detail, UiText.Concat("; ", recorded));
-            rows.Add(new ReplayRenderRow(video, item.TakeSeconds, picture, item.Kind == FeedKind.Cue ? "cue" : "event", item.Name, detail));
+            string kind = item.Kind switch { FeedKind.Cue => "cue", FeedKind.Countdown => "countdown", _ => "event" };
+            rows.Add(new ReplayRenderRow(video, item.TakeSeconds, picture, kind, item.Name, detail)
+            {
+                Value = item.Kind == FeedKind.Countdown ? item.Value : null,
+            });
         }
 
         return rows;

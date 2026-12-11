@@ -1,4 +1,5 @@
 using CineCam.Director;
+using CineCam.Director.Assembly;
 using KSA;
 
 namespace CineCam.Features.Takes;
@@ -96,6 +97,9 @@ internal sealed class ActiveTake
     /// <summary>Set when the run reached the pause time of the take, so it pauses there only once.</summary>
     public bool PauseAtReached { get; set; }
 
+    /// <summary>True while the player moves the camera and the take goes on without it, see <see cref="TakeRunner.RequestFreeCamera"/>.</summary>
+    public bool FreeCamera { get; set; }
+
     /// <summary>True while the take waits for an edit, with the sim stopped and the camera free.</summary>
     public bool IsPaused => Clock.IsPaused;
 
@@ -114,6 +118,30 @@ internal sealed class ActiveTake
 
     /// <summary>Set when the event that hides the interface came during a clean picture grab, so the hide waits for the start of the next frame.</summary>
     public bool HideUiNextFrame { get; set; }
+
+    /// <summary>True for a take of a launch sequence, which ends when its countdown was aborted.</summary>
+    public bool EndWhenAborted { get; init; }
+
+    /// <summary>The launch countdown of the take, or null when it has none or the run is a preview.</summary>
+    public Countdown.CountdownRun? LaunchCountdown { get; set; }
+
+    /// <summary>The start of the assembly of the take, made at its first frame.</summary>
+    public AssemblyClock? AssemblyClock { get; set; }
+
+    /// <summary>Set when the assembly of the take ended or cannot run, so it plays once per run.</summary>
+    public bool AssemblyDone { get; set; }
+
+    /// <summary>
+    /// The focus of the automatic assembly camera after the assembly ended, which keeps the camera until the next shot
+    /// starts, with the take time at which the assembly started and the shot that showed at its end.
+    /// </summary>
+    public (AssemblyFocus Focus, double Start, int Shot)? AssemblyHold { get; set; }
+
+    /// <summary>Set once the copy of the assembly is built and its warnings are written.</summary>
+    public bool AssemblyReady { get; set; }
+
+    /// <summary>The plan time of the assembly in the frame before, for the rows of the event log.</summary>
+    public double AssemblyPlanTime { get; set; } = -1.0;
 
     /// <summary>True for a real take that records, during which the window stays hidden.</summary>
     public bool IsRecording => !DryRun && Preview == null;

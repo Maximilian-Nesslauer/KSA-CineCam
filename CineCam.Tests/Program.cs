@@ -4,6 +4,9 @@ using CineCam.Director.Quick;
 using CineCam.Director.Replay;
 using CineCam.Editing;
 
+if (args.Length > 0 && args[0] == "--assembly")
+    return CineCam.Tests.AssemblyTests.RunCli(args);
+
 int failures = 0;
 
 void Check(string name, Action test)
@@ -1453,6 +1456,111 @@ Check("autotest take B parses with offline capture", () =>
     _ = new TakeDirector(take, file);
 });
 
+Check("autotest countdown takes parse with their countdown", () =>
+{
+    foreach (string stage in AutotestCountdownPlan.Stages.Where(s => s is not ("zero" or "quick" or "throttle" or "checkpoint" or "replay")))
+    {
+        CountdownTestTake spec = AutotestCountdownPlan.Take(stage, "F:/a b/run");
+        ShotFile file = ShotFileJson.Parse(AutotestCountdownPlan.ShotFile(spec, 40.0)).File;
+        Take take = file.FindTake(spec.Name)!;
+        Expect(take.Countdown is { } c && c.Length == spec.Length && c.Ignite == spec.Ignite, "countdown of " + stage);
+        Expect(ShotFileJson.PositionText(take.Countdown!.Overlay.Position) == spec.Position, "position of " + stage);
+        Expect((file.Capture.Mode == CaptureMode.Offline) == spec.Offline, "capture of " + stage);
+        Expect((take.Checkpoint == AutotestCountdownPlan.Checkpoint && take.AutoStart) == spec.FromCheckpoint, "checkpoint of " + stage);
+        Expect(file.HideUi, "hideUi of " + stage);
+        _ = new TakeDirector(take, file);
+    }
+
+    ShotFile clean = ShotFileJson.Parse(AutotestCountdownPlan.ShotFile(AutotestCountdownPlan.Take("clean", "F:/r"), 40.0)).File;
+    Expect(clean.Capture.Grab == CaptureGrab.Clean && clean.Capture.Folder == "F:/r/clean", "clean grab into the stage folder");
+    ShotFile speed = ShotFileJson.Parse(AutotestCountdownPlan.ShotFile(AutotestCountdownPlan.Take("speed", "F:/r"), 40.0)).File;
+    Expect(speed.Takes[0].Speed.Count == 1 && speed.Takes[0].Speed[0].To == 2.0, "the speed take goes to 2x");
+    Expect(AutotestCountdownPlan.ParseStages(null).Count == AutotestCountdownPlan.Stages.Length, "all stages by default");
+    Expect(string.Join(",", AutotestCountdownPlan.ParseStages(" main , abort,unknown")) == "abort,main", "stages in plan order");
+    Expect(string.Join(",", AutotestCountdownPlan.ParseStages("styles,throttle,stylesrec,night"))
+        == "night,night-webcast,night-minimal,night-glass,night-console,throttle,stylesrec,styles", "the style stages, the night first");
+    foreach (string stage in new[] { "stylesrec", "night-glass" })
+    {
+        CountdownTestTake spec = AutotestCountdownPlan.Take(stage, "F:/r");
+        Take take = ShotFileJson.Parse(AutotestCountdownPlan.ShotFile(spec, 40.0)).File.FindTake(spec.Name)!;
+        Expect(take.Countdown!.Holds.Count == 1 && take.Countdown.Overlay.Style.ToString().ToLowerInvariant() == spec.Style, "holds and style of " + stage);
+    }
+});
+
+Check("autotest regression plan parses its stages and its provider take", () =>
+{
+    Expect(AutotestRegressionPlan.ParseStages(null).SequenceEqual(AutotestRegressionPlan.Stages), "all stages by default");
+    Expect(string.Join(",", AutotestRegressionPlan.ParseStages(" replay, sequence ,nothing,SPAWN")) == "spawn,sequence,replay", "stages in plan order");
+    CountdownTestTake spec = AutotestRegressionPlan.ProviderTake("regProvider");
+    ShotFile file = ShotFileJson.Parse(AutotestCountdownPlan.ShotFile(spec, 40.0)).File;
+    Take take = file.FindTake("regProvider")!;
+    Expect(take.Countdown is { T0: CineCam.Director.Countdown.CountdownT0Source.LaunchProvider, Ignite: false } c && c.Length == 10.0, "the count takes T-0 from the provider and starts no engine");
+    Expect(take.Countdown!.Overlay.Style == CineCam.Director.Countdown.CountdownStyle.Minimal, "minimal clock");
+    Expect(file.Capture.Mode == CaptureMode.Realtime, "a live take");
+    Expect(!AutotestCountdownPlan.ShotFile(AutotestCountdownPlan.Take("main", "F:/r"), 40.0).Contains("t0", StringComparison.Ordinal), "a take count writes no t0 field");
+    _ = new TakeDirector(take, file);
+});
+
+Check("autotest regression checks judge the steps and the frame times", () =>
+{
+    List<CsvRow> rows = AutotestAnalysis.ParseCsv(EventLogCsv.Header + "\n"
+        + "0.000,100.000,0.000,1,1,countdown,start,value=-10.000; length=10; t0=launchProvider\n"
+        + "0.000,100.000,0.000,1,1,countdown,retime,value=-14.000\n"
+        + "3.000,103.000,0.000,1,180,countdown,retime,value=-9.000\n"
+        + "12.017,112.017,0.000,1,721,countdown,t0,value=0.000\n");
+    Expect(AutotestRegressionPlan.HasSteps(rows, "start", "retime", "t0").Pass && !AutotestRegressionPlan.HasSteps(rows, "standby").Pass, "steps seen");
+    Expect(AutotestRegressionPlan.LacksSteps(rows, "ignite").Pass && !AutotestRegressionPlan.LacksSteps(rows, "t0").Pass, "steps not seen");
+    Expect(AutotestRegressionPlan.StepCount(rows, "retime") == 2, "two retimes");
+    Expect(AutotestRegressionPlan.StepAtGameTime(rows, "t0", 112.0, 0.1).Pass && !AutotestRegressionPlan.StepAtGameTime(rows, "t0", 114.0, 0.1).Pass, "t0 at the published game time");
+    Expect(!AutotestRegressionPlan.StepAtGameTime(rows, "standby", 112.0, 0.1).Pass, "a missing step fails");
+    Expect(AutotestRegressionPlan.NoHitch(4, 40.0, 30.0, 16.0).Pass, "short frames pass");
+    Expect(!AutotestRegressionPlan.NoHitch(1, 250.0, 30.0, 16.0).Pass && !AutotestRegressionPlan.NoHitch(4, 40.0, 180.0, 16.0).Pass, "a long frame at the build or the end fails");
+    Expect(!AutotestRegressionPlan.NoHitch(0, 0.0, 0.0, 16.0).Pass, "no build seen fails");
+    List<CsvRow> aborted = AutotestAnalysis.ParseCsv(EventLogCsv.Header + "\n"
+        + "2.000,100.000,0.000,1,1,countdown,start,value=-10.000\n"
+        + "5.000,103.000,0.000,1,180,countdown,abort,value=-7.000; the player aborted\n");
+    Expect(AutotestRegressionPlan.EndsAfterAbort(aborted, "the countdown was aborted: the player aborted", 11.1, 6.0).Pass, "end 6 s after the abort");
+    Expect(!AutotestRegressionPlan.EndsAfterAbort(aborted, "the countdown was aborted: the player aborted", 30.0, 6.0).Pass, "a late end fails");
+    Expect(!AutotestRegressionPlan.EndsAfterAbort(aborted, "the take was stopped", 11.0, 6.0).Pass, "another end reason fails");
+    Expect(!AutotestRegressionPlan.EndsAfterAbort(rows, "the countdown was aborted: x", 11.0, 6.0).Pass, "no abort step fails");
+    var before = new V3(0, -50, -40);
+    Expect(AutotestRegressionPlan.OpeningShot(before, new[] { new V3(10, 60, 0), new V3(10, 60.2, 0), new V3(10, 60.4, 0) }).Pass, "the camera moved to the shot and stays");
+    Expect(!AutotestRegressionPlan.OpeningShot(before, new[] { new V3(10, 60, 0), new V3(10, 60, 0), new V3(10, -20, 60) }).Pass, "a cut into a shot and a second cut into the assembly fail");
+    Expect(AutotestRegressionPlan.OpeningShot(before, new[] { new V3(0, -50, -40), new V3(10, 60, 0), new V3(10, 60.2, 0) }).Pass, "the camera from before, then one cut into the take");
+    Expect(!AutotestRegressionPlan.OpeningShot(before, new[] { new V3(10, 60, 0), new V3(0, -50, -40), new V3(10, 60.2, 0) }).Pass, "a jump back fails");
+    Expect(!AutotestRegressionPlan.OpeningShot(before, new[] { new V3(0, -50, -40), new V3(10, 60, 0), new V3(10, -20, 60), new V3(10, -20, 60.1) }).Pass, "two cuts fail");
+    Expect(!AutotestRegressionPlan.OpeningShot(before, new[] { new V3(0, -50, -40), new V3(0, -50, -40), new V3(0, -50, -40) }).Pass, "never leaving the camera from before fails");
+    Expect(!AutotestRegressionPlan.OpeningShot(null, new[] { new V3(10, 60, 0), new V3(10, 60, 0), new V3(10, 60, 0) }).Pass, "no camera before fails");
+    Expect(AutotestRegressionPlan.Median(new[] { 3.0, 1.0, 2.0 }) == 2.0 && AutotestRegressionPlan.Median(new[] { 4.0, 1.0, 2.0, 3.0 }) == 2.5 && double.IsNaN(AutotestRegressionPlan.Median(Array.Empty<double>())), "median");
+});
+
+Check("autotest countdown checks judge the event log", () =>
+{
+    string text = EventLogCsv.Header + "\n"
+        + "0.000,10.000,0.000,1,1,countdown,start,value=-15.000; length=15\n"
+        + "5.000,15.000,0.000,1,300,countdown,provider,source=test; gameSeconds=25.000; inSeconds=10.000\n"
+        + "14.967,24.967,0.000,1,898,countdown,ignite,value=-0.033; fires sequence 1; lead=2 frames\n"
+        + "15.000,25.000,0.000,1,900,countdown,t0,value=0.000\n"
+        + "15.017,25.017,0.000,1,901,countdown,ignition,value=0.000\n"
+        + "16.200,26.200,1.2,1,972,countdown,liftoff,value=1.200\n";
+    List<CsvRow> rows = AutotestAnalysis.ParseCsv(text);
+    Expect(AutotestCountdownPlan.StepsInOrder(rows, "start", "ignite", "t0", "ignition", "liftoff").Pass, "steps in order");
+    Expect(!AutotestCountdownPlan.StepsInOrder(rows, "start", "t0", "abort").Pass, "other steps fail");
+    Expect(AutotestCountdownPlan.StepAt(rows, "t0", 15.0, 0.05).Pass && !AutotestCountdownPlan.StepAt(rows, "t0", 14.0, 0.05).Pass, "t0 time");
+    Expect(AutotestCountdownPlan.ThrustAtT0(15.0, 15.017, 15.0, 0.034).Pass && AutotestCountdownPlan.ThrustAtT0(15.0, 14.967, 14.933, 0.034).Pass, "thrust one frame after or before T-0");
+    Expect(!AutotestCountdownPlan.ThrustAtT0(15.0, 14.9, 14.8, 0.034).Pass && !AutotestCountdownPlan.ThrustAtT0(15.0, 15.1, 15.067, 0.034).Pass, "thrust three frames before or after T-0 fails");
+    Expect(!AutotestCountdownPlan.ThrustAtT0(null, 15.0, 0.0, 0.1).Pass, "no T-0 fails");
+    Expect(AutotestCountdownPlan.NoThrust(null).Pass && !AutotestCountdownPlan.NoThrust(3.0).Pass, "no thrust");
+    Expect(AutotestCountdownPlan.Steps(rows).All(r => r.Name != "provider"), "the row of a new launch time is no step");
+
+    List<CsvRow> aborted = AutotestAnalysis.ParseCsv(EventLogCsv.Header + "\n"
+        + "0.000,1,0,1,1,countdown,start,value=-3.000\n"
+        + "3.000,4,0,1,2,countdown,t0,value=0.000\n"
+        + "3.000,4,0,1,2,countdown,abort,value=0.000; the throttle is 0\n");
+    Expect(AutotestCountdownPlan.AbortedWith(aborted, "throttle is 0").Pass && !AutotestCountdownPlan.AbortedWith(aborted, "sim speed").Pass, "abort reason");
+    Expect(!AutotestCountdownPlan.AbortedWith(rows, "x").Pass, "no abort");
+});
+
 Check("autotest csv reads quoted fields and judges a take", () =>
 {
     string text = EventLogCsv.Header + "\n"
@@ -1512,6 +1620,18 @@ Check("autotest restored values", () =>
 
 
 #region Checkpoint and reset
+
+Check("a checkpoint load discards only the orbit results of the game time before the load", () =>
+{
+    // In nanoseconds of game time: the save at 3.32 s and the end of the step that the frame queued before the load, 32.19 s.
+    Int128 saved = 3_322_349_718;
+    Int128 beforeLoad = 32_190_000_000;
+    Expect(LoadedStepCheck.IsStale(true, beforeLoad, saved), "a result of the time before the load is stale");
+    Expect(!LoadedStepCheck.IsStale(true, saved, saved), "a result of the next step stays");
+    Expect(!LoadedStepCheck.IsStale(true, null, saved), "a step of 0 s stages no state and stays");
+    Expect(!LoadedStepCheck.IsStale(false, beforeLoad, saved), "a result that is not ready is not applied by the game");
+    Expect(LoadedStepCheck.IsStale(true, saved - 1, saved), "the times compare to the nanosecond");
+});
 
 Check("checkpoint names follow the save name rules of the game", () =>
 {
@@ -6625,8 +6745,13 @@ CineCam.Tests.SoundTests.Run(Check, Expect);
 CineCam.Tests.CaptureOwnershipTests.Run(Check, Expect);
 ReplayCrewTests.Run(Check, Expect);
 ReplayFxTests.Run(Check, Expect);
+CountdownTests.Run(Check, Expect);
 CineCam.Tests.IntegrationTests.Run(Check, Expect);
 CineCam.Tests.LocalizationTests.Run(Check, Expect);
+CineCam.Tests.AssemblyTests.Run(Check, Expect);
+CineCam.Tests.AssemblyTakeTests.Run(Check, Expect);
+CineCam.Tests.AssemblyOrderTests.Run(Check, Expect);
+CineCam.Tests.LaunchSequenceTests.Run(Check, Expect);
 
 Console.WriteLine(failures == 0 ? "All tests passed." : $"{failures} test(s) failed.");
 return failures == 0 ? 0 : 1;

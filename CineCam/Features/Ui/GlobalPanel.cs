@@ -5,6 +5,7 @@ using CineCam.Core;
 using CineCam.Director;
 using CineCam.Editing;
 using CineCam.Features.Autotest;
+using CineCam.Features.Look;
 using CineCam.Features.Takes;
 using CineCam.Features.TimeOfDay;
 using CineCam.Patches;
@@ -29,6 +30,7 @@ internal static class GlobalPanel
         (KeySetting.Reset, UiText.MessageText("text.1d7a75186e50", "Reset to the checkpoint"), UiText.MessageText("text.3b66a58daece", "Loads the checkpoint save of the default take. Use a key that you do not press by chance, because a reset replaces the flight.")),
         (KeySetting.Mark, UiText.MessageText("text.133c7489678b", "Mark a moment"), UiText.MessageText("text.ed27eb9c26ea", "Gives a mark event during a take (mark, mark:2 and so on), for example as a cut point in the event log.")),
         (KeySetting.PlayPause, UiText.MessageText("text.65f7223b3d32", "Play or pause a replay"), UiText.MessageText("text.f27cfb18f714", "Plays and pauses an open replay. Space does not work for this, because the game moves the free camera up with it.")),
+        (KeySetting.Countdown, UiText.MessageText("text.countdown_key", "Start or hold the launch countdown"), UiText.MessageText("text.countdown_key_tip", "Starts a launch countdown that waits for the player, holds a running count and resumes it. Without a take it runs the countdown of the Quick page.")),
     };
 
     private static readonly (KeySetting Setting, string Label, string Tip)[] DeveloperKeys =
@@ -393,6 +395,8 @@ internal static class GlobalPanel
                 capture.Grab = grab;
                 changed = true;
             }
+            if (HdrState.Active)
+                Widgets.Colored(PictureHdr.Warning, Widgets.WarnColor);
             Widgets.Muted(UiText.MessageText("text.7337db756454", "The game saves one numbered picture per frame in the folder frames, with the size of the game window. The game may run slower than real time and makes no sound. Run make-video.cmd in the output folder with ffmpeg to make the video."));
             Widgets.Muted(UiText.MessageText("text.2ee395716ec3", "A take or a dry run from this window uses the mode. A dry run and a preview never save pictures."));
         }

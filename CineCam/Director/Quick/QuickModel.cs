@@ -1,6 +1,6 @@
 namespace CineCam.Director.Quick;
 
-public enum QuickMode { Flyby, Chase, Orbit, Onboard, GroundTracker }
+public enum QuickMode { Flyby, Chase, Orbit, Onboard, GroundTracker, Assembly }
 
 /// <summary>A ground point turns with the body, and an orbit point falls freely from its state at placement.</summary>
 public enum FlybyAnchor { Ground, Orbit }

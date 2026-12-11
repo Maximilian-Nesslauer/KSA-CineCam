@@ -71,6 +71,8 @@ internal static partial class AutotestRunner
         ShotFileStore.PathOverride = path;
         string raw = Path.Combine(folder, "raw");
         _collector = new ScreenshotCollector(CineCamPaths.ScreenshotsFolder, raw);
+        _grabDest = folder;
+        _grabReport = _report.TakeA;
         _nextShot = 0;
     }
 
@@ -98,9 +100,14 @@ internal static partial class AutotestRunner
         var sequences = new List<string>();
         foreach (Sequence sequence in list.Sequences)
             sequences.Add(string.Create(CultureInfo.InvariantCulture, $"{sequence.Number}{(sequence.Activated ? " (activated)" : "")}: {sequence.Parts.Length} parts"));
-        int engines = vehicle.Parts.Modules.Get<EngineController>().Length;
+        Span<EngineController> controllers = vehicle.Parts.Modules.Get<EngineController>();
+        int engines = controllers.Length;
+        var active = new List<string>();
+        foreach (EngineController controller in controllers)
+            if (controller.IsActive)
+                active.Add(string.Create(CultureInfo.InvariantCulture, $"{controller.Parent.Id} (sequence {controller.Sequence})"));
         string text = string.Create(CultureInfo.InvariantCulture,
-            $"Vehicle {vehicle.Id}: {vehicle.Parts.Count} parts, height {_height:F1} m, {engines} engines, lowest engine part \"{_enginePart}\", active sequence {list.ActiveSequence}, next {list.GetNextSequenceNumber()}, manual throttle {vehicle.GetManualThrottle():F2}, situation {vehicle.Situation}. Sequences: {string.Join("; ", sequences)}");
+            $"Vehicle {vehicle.Id}: {vehicle.Parts.Count} parts, height {_height:F1} m, {engines} engines, active engine controllers [{string.Join(", ", active)}], live thrust {vehicle.ComputeLiveThrust():F0}, lowest engine part \"{_enginePart}\", active sequence {list.ActiveSequence}, next {list.GetNextSequenceNumber()}, manual throttle {vehicle.GetManualThrottle():F2}, situation {vehicle.Situation}. Sequences: {string.Join("; ", sequences)}");
         Log(text);
         _report.Vehicle = text;
     }
@@ -189,10 +196,16 @@ internal static partial class AutotestRunner
         return AutotestAnalysis.GameSound(rows, wav, error);
     }
 
+    // A report can be logged more than once as checks come in, so each check goes to the log once.
     private static void LogChecks(TakeReport report)
     {
-        foreach (AutotestCheck check in report.Checks)
+        for (int i = report.LoggedChecks; i < report.Checks.Count; i++)
+        {
+            AutotestCheck check = report.Checks[i];
             Log($"Check {report.Name} / {check.Name}: {(check.Pass ? "pass" : "FAIL")}. {check.Reason}");
+        }
+
+        report.LoggedChecks = report.Checks.Count;
     }
 
     private static IReadOnlyList<CsvRow> CollectCsv(TakeReport report, string sub)
@@ -226,6 +239,8 @@ internal static partial class AutotestRunner
     #region Screenshots of take A
 
     private static ScreenshotCollector? _collector;
+    private static string _grabDest = "";
+    private static TakeReport _grabReport = new();
     private static int _nextShot;
     private static string? _grabName;
     private static int _grabNumber;
@@ -244,16 +259,16 @@ internal static partial class AutotestRunner
             return;
         if (OfflineHooks.CanCollect && _collector.TryCollect(_grabNumber, out string? moved) == CollectResult.Done && moved != null)
         {
-            string dest = Path.Combine(_root, "takeA", _grabName + ".png");
+            string dest = Path.Combine(_grabDest, _grabName + ".png");
             File.Move(moved, dest, overwrite: true);
             long size = new FileInfo(dest).Length;
-            _report.TakeA.Screenshots.Add(new ShotReport(_grabName, dest, size, true));
+            _grabReport.Screenshots.Add(new ShotReport(_grabName, dest, size, true));
             Log($"Screenshot {_grabName} saved ({size} bytes).");
             EndGrab();
         }
         else if (_grabWatch.Elapsed.TotalSeconds > 15.0)
         {
-            _report.TakeA.Screenshots.Add(new ShotReport(_grabName, "", 0, false));
+            _grabReport.Screenshots.Add(new ShotReport(_grabName, "", 0, false));
             Log($"Screenshot {_grabName} did not come in 15 s.");
             EndGrab();
         }
@@ -464,6 +479,9 @@ internal sealed class TakeReport
     public List<ShotReport> Screenshots { get; } = new();
     public List<string> Notes { get; } = new();
     public List<AutotestCheck> Checks { get; } = new();
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int LoggedChecks { get; set; }
 }
 
 internal sealed class Report
@@ -477,5 +495,12 @@ internal sealed class Report
     public TakeReport TakeA { get; } = new();
     public TakeReport TakeB { get; } = new();
 
-    public IEnumerable<AutotestCheck> AllChecks() => TakeA.Checks.Concat(TakeB.Checks);
+    /// <summary>The stages of the countdown scenario.</summary>
+    public List<TakeReport> Countdown { get; } = new();
+
+    /// <summary>The stages of the regression scenario. Its takes A and B and its countdown stage report in their own places.</summary>
+    public List<TakeReport> Regression { get; } = new();
+
+    public IEnumerable<AutotestCheck> AllChecks() =>
+        TakeA.Checks.Concat(TakeB.Checks).Concat(Countdown.SelectMany(s => s.Checks)).Concat(Regression.SelectMany(s => s.Checks));
 }

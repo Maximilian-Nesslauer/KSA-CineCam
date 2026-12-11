@@ -12,7 +12,7 @@ void Check(string name, Action action)
 }
 void Expect(bool condition, string text) { if (!condition) throw new Exception(text); }
 
-ReplayScene Scene(double duration, double eventTime, double start)
+ReplayScene Scene(double duration, double eventTime, double start, string eventName = "mark", CineCam.Director.Countdown.LaunchCountdown? countdown = null)
 {
     ApiFeed.Shutdown();
     ReplaySession.IsRendering = false;
@@ -20,10 +20,10 @@ ReplayScene Scene(double duration, double eventTime, double start)
         [new ReplayActor(0, "vehicle", [new ReplaySegment(0, "parts",
             [new ReplaySample(0, new V3(600010, 0, 0), new ReplayRotation(0, 0, 0, 1), []),
              new ReplaySample(duration, new V3(600010, 0, 0), new ReplayRotation(0, 0, 0, 1), [])])])], [])
-        { Events = [new ReplayEvent(eventTime, "mark")] };
+        { Events = [new ReplayEvent(eventTime, eventName)] };
     var world = new ReplayWorld(flight, 600000, segment => ReplayShape.FromBounds(V3.Zero, new V3(10, 1, 1), null));
     var file = new ShotFile();
-    var take = new Take { Name = "test" };
+    var take = new Take { Name = "test", Countdown = countdown };
     take.Shots.Add(new Shot { Type = ShotType.Tripod, Duration = duration, Position = new V3(10, 20, 30), LookAt = new V3(1, 0, 0) });
     take.Actions.Add(new TakeAction { Kind = ActionKind.Cue, Name = "overlay-in", At = Trigger.AtTime(eventTime) });
     file.Takes.Add(take);
@@ -47,6 +47,7 @@ List<string> Observe()
     CineCamEvents.Cue += (name, _, _) => seen.Add("cue:" + name);
     CineCamEvents.TakeEnded += (_, _, _) => seen.Add("end");
     CineCamEvents.ReplayClosed += _ => seen.Add("closed");
+    CineCamEvents.Countdown += (step, _, _) => seen.Add("countdown:" + step);
     return seen;
 }
 
@@ -159,6 +160,95 @@ Check("closing a render from RenderStarted cannot publish an orphan take", () =>
     ApiFeed.RenderStarted("test", "render", scene.Player.Plan, 0);
     Expect(seen.SequenceEqual(["render", "render_end", "closed"]) && !CineCamEvents.IsTakeRunning,
         string.Join(",", seen));
+});
+Check("countdown steps come after the flight events and before the shots and the cues", () =>
+{
+    var scene = Scene(3, 2, 1.5, "ignition", new CineCam.Director.Countdown.LaunchCountdown { Length = 1 });
+    var seen = Observe();
+    Tick(scene, 1);
+    Expect(seen.SequenceEqual(["start", "event:ignition", "countdown:t0", "countdown:ignition", "shot:0", "cue:overlay-in"]), string.Join(",", seen));
+    Expect(CineCamEvents.CountdownStatus == "flight" && Math.Abs(CineCamEvents.CountdownSeconds - 0.5) < 1e-9 && CineCamEvents.CountdownLength == 1,
+        $"{CineCamEvents.CountdownStatus} {CineCamEvents.CountdownSeconds} {CineCamEvents.CountdownLength}");
+    Expect(double.IsNaN(CineCamEvents.CountdownT0GameSeconds), "a replay has no T-0 for a flight computer");
+    Close();
+    Expect(CineCamEvents.CountdownStatus == "" && double.IsNaN(CineCamEvents.CountdownSeconds), "the end of the run clears the countdown");
+});
+Check("the countdown of the Quick page raises without a take, but not into a replay run", () =>
+{
+    ApiFeed.Shutdown();
+    var steps = new List<string>();
+    CineCamEvents.Countdown += (step, value, time) => steps.Add($"{step}:{value}:{time}");
+    ApiFeed.QuickCountdown(new CineCam.Director.Countdown.CountdownStep("start", 0, -10));
+    var scene = Scene(2, 1, 0.5);
+    CineCamEvents.Countdown += (step, value, time) => steps.Add($"{step}:{value}:{time}");
+    Tick(scene, 0.1);
+    ApiFeed.QuickCountdown(new CineCam.Director.Countdown.CountdownStep("hold", 1, -5));
+    Expect(steps.SequenceEqual(["start:-10:0"]), string.Join(",", steps));
+    Close();
+});
+Check("a flight computer publishes and clears its planned launch, and bad values are ignored", () =>
+{
+    ApiFeed.Shutdown();
+    var errors = new List<string>();
+    CineCamEvents.ErrorLog = errors.Add;
+    Expect(double.IsNaN(CineCamEvents.PlannedLaunchGameSeconds) && CineCamEvents.PlannedLaunchSource == "", "nothing at the start");
+    int version = CineCamEvents.PlannedLaunchVersion;
+    CineCamEvents.PublishPlannedLaunch(" Pilot ", 1234.5);
+    Expect(CineCamEvents.PlannedLaunchGameSeconds == 1234.5 && CineCamEvents.PlannedLaunchSource == "Pilot" && CineCamEvents.PlannedLaunchVersion == version + 1, "published, the name trimmed");
+    CineCamEvents.PublishPlannedLaunch("Pilot", 1234.5);
+    Expect(CineCamEvents.PlannedLaunchVersion == version + 1, "the same value is no change");
+    CineCamEvents.PublishPlannedLaunch("Other", 2000.0);
+    Expect(CineCamEvents.PlannedLaunchSource == "Other" && CineCamEvents.PlannedLaunchGameSeconds == 2000.0, "the last publisher wins");
+    CineCamEvents.ClearPlannedLaunch("Pilot");
+    Expect(CineCamEvents.PlannedLaunchSource == "Other", "another source cannot clear it");
+    CineCamEvents.PublishPlannedLaunch("Other", double.NaN);
+    CineCamEvents.PublishPlannedLaunch("Other", double.PositiveInfinity);
+    CineCamEvents.PublishPlannedLaunch("", 10.0);
+    CineCamEvents.PublishPlannedLaunch(new string('x', CineCamEvents.MaxSourceLength + 1), 10.0);
+    Expect(CineCamEvents.PlannedLaunchGameSeconds == 2000.0 && errors.Count == 3, "bad values are ignored and logged once per source: " + errors.Count);
+    CineCamEvents.ClearPlannedLaunch("Other");
+    Expect(double.IsNaN(CineCamEvents.PlannedLaunchGameSeconds) && CineCamEvents.PlannedLaunchSource == "", "cleared by its source");
+    var api = typeof(CineCamEvents);
+    var publish = api.GetMethod("PublishPlannedLaunch", [typeof(string), typeof(double)]);
+    var clear = api.GetMethod("ClearPlannedLaunch", [typeof(string)]);
+    publish!.Invoke(null, ["Reflected", 99.0]);
+    Expect(api.GetProperty("PlannedLaunchGameSeconds")!.GetValue(null) is 99.0 && api.GetProperty("PlannedLaunchSource")!.GetValue(null) is "Reflected", "a call by reflection");
+    clear!.Invoke(null, ["Reflected"]);
+    CineCamEvents.PublishPlannedLaunch("Pilot", 5.0);
+    ApiFeed.Shutdown();
+    Expect(double.IsNaN(CineCamEvents.PlannedLaunchGameSeconds), "the unload clears it");
+    CineCamEvents.ErrorLog = null;
+});
+Check("a planned launch is usable only while it is ahead of the game time", () =>
+{
+    var none = new CineCamEvents.PlannedLaunchValue("", double.NaN, 0);
+    Expect(none.SecondsAhead(100.0) == null && !none.HasPassed(100.0), "nothing published");
+    var ahead = new CineCamEvents.PlannedLaunchValue("Pilot", 130.0, 1);
+    Expect(ahead.SecondsAhead(100.0) == 30.0 && !ahead.HasPassed(100.0), "ahead");
+    Expect(ahead.SecondsAhead(130.0) == null && ahead.HasPassed(130.0), "at the time it has passed");
+    Expect(ahead.SecondsAhead(200.0) == null && ahead.HasPassed(200.0), "passed");
+});
+Check("a reader on another thread sees the source and the time of one planned launch", () =>
+{
+    ApiFeed.Shutdown();
+    bool torn = false;
+    var stop = new ManualResetEventSlim();
+    var reader = new Thread(() =>
+    {
+        while (!stop.IsSet)
+        {
+            CineCamEvents.PlannedLaunchValue launch = CineCamEvents.PlannedLaunch;
+            if (launch.Source == "A" && launch.GameSeconds != 1.0 || launch.Source == "B" && launch.GameSeconds != 2.0)
+                torn = true;
+        }
+    });
+    reader.Start();
+    for (int i = 0; i < 20000; i++)
+        CineCamEvents.PublishPlannedLaunch(i % 2 == 0 ? "A" : "B", i % 2 == 0 ? 1.0 : 2.0);
+    stop.Set();
+    reader.Join();
+    Expect(!torn, "a source with the time of another call");
+    ApiFeed.Shutdown();
 });
 ApiFeed.Shutdown();
 Console.WriteLine(failed == 0 ? "All API feed tests passed." : $"{failed} API feed tests failed.");

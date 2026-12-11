@@ -1,7 +1,9 @@
 using Brutal.Logging;
 using Brutal.Numerics;
 using CineCam.Director;
+using CineCam.Director.Assembly;
 using CineCam.Director.Replay;
+using CineCam.Features.Assembly;
 using CineCam.Features.Quick;
 using CineCam.Features.Takes;
 using KSA;
@@ -38,6 +40,13 @@ internal sealed class ReplayScene : IDisposable
     private double _lastFrameTime;
     private readonly ReplayFrameStep _cloudStep = new();
     private bool _partStateFailed;
+    private readonly ReplayAssembly _assembly = new();
+    private static readonly AssemblyCameraOptions AssemblyCamera = new();
+    private Model? _assemblyModel;
+    private ReplaySample? _assemblySample;
+    private AssemblyShow? _assemblyShow;
+    private double _assemblyTime;
+    private AssemblyFocus? _assemblyHold;
 
     private static Camera Camera => Program.MainViewport.BaseCamera;
     public ReplayFlight Flight { get; }
@@ -165,6 +174,9 @@ internal sealed class ReplayScene : IDisposable
         {
             _sound?.Dispose();
             _sound = null;
+            _assemblyShow = null;
+            _assemblyModel = null;
+            _assembly.Dispose();
             _explosions?.Dispose();
             _liveState.Dispose();
         }
@@ -233,6 +245,8 @@ internal sealed class ReplayScene : IDisposable
         Site = request.Site;
         SiteNote = request.SiteNote;
         Player.Apply(plan, problem, Site.ToReplaySite(), rough);
+        _assembly.Configure(plan);
+        UpdateAssembly();
         AfterJump(Math.Abs(Time - before) > 1e-9);
     }
 
@@ -300,6 +314,7 @@ internal sealed class ReplayScene : IDisposable
             if (ReplayTimeline.Sample(actor, Time) is { } pose)
                 _visible.Add((_models[pose.Segment], pose.Sample));
         }
+        UpdateAssembly();
         RetainCrew();
         _explosions?.Update(Time);
 
@@ -314,7 +329,12 @@ internal sealed class ReplayScene : IDisposable
     {
         Site.Refresh();
         int followed = World.FollowedAt(Time).Id;
-        if (Player.Frame?.Pose is CameraPose pose)
+        if (AssemblyCameraPose() is CameraPose assembly)
+        {
+            _camera.Apply(Site, assembly);
+            _camera.Keep(followed);
+        }
+        else if (Player.Frame?.Pose is CameraPose pose)
         {
             _camera.Apply(Site, pose);
             _camera.Keep(followed);
@@ -414,11 +434,119 @@ internal sealed class ReplayScene : IDisposable
         return null;
     }
 
+    // The followed vehicle of the take is drawn as the split copy of its recorded segment while the assembly of the
+    // take plays, and the recorded vehicle is left out when the take hides it.
+    private void UpdateAssembly()
+    {
+        _assemblyModel = null;
+        _assemblyShow = null;
+        _assemblyHold = null;
+        if (_assembly.Settings == null || _assembly.Start is not double start)
+            return;
+        // The copy comes from the segment that the followed vehicle had at the start of the assembly, so the later
+        // segments of a flight (one after each staging) build no copy of their own. It is built over the frames from
+        // the opening of the replay on, so it is done when the assembly starts; a render builds it at once.
+        double startTime = Player.Plan.RecordingTime(start);
+        ReplayActor builder = World.FollowedAt(startTime);
+        if (SegmentAt(builder, startTime) is not { } segment
+            || _assembly.ShowFor(segment, builder.Name, finish: ReplaySession.IsRendering && TakeTime >= start) is not { } show
+            || TakeTime < start)
+            return;
+        _assembly.Remember(show);
+        AssemblyPhase phase = AssemblyTiming.Phase(start, show.Duration, TakeTime, out _);
+        if (phase == AssemblyPhase.Done && !HoldsAssemblyCamera(start + show.Duration))
+            return;
+        int followed = World.FollowedAt(Time).Id;
+        foreach ((Model model, ReplaySample sample) in _visible)
+        {
+            if (model.Actor.Id != followed)
+                continue;
+            _assemblySample = sample;
+            _assemblyTime = TakeTime - start;
+            if (phase != AssemblyPhase.Playing)
+            {
+                _assemblyHold = show.Focus;
+            }
+            else if (ReferenceEquals(model.Segment, segment))
+            {
+                _assemblyModel = model;
+                _assemblyShow = show;
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>
+    /// The recorded definition and the name of the vehicle that the assembly of the take builds: the segment of the
+    /// followed vehicle at the start of the assembly, or at the start of the take while the start is not known.
+    /// </summary>
+    public (string Definition, string Name)? AssemblySource()
+    {
+        double time = Player.Plan.RecordingTime(_assembly.Start ?? 0.0);
+        ReplayActor builder = World.FollowedAt(time);
+        return SegmentAt(builder, time) is { } segment ? (segment.Definition, builder.Name) : null;
+    }
+
+    private static ReplaySegment? SegmentAt(ReplayActor actor, double time)
+    {
+        ReplaySegment? found = null;
+        foreach (ReplaySegment segment in actor.Segments)
+        {
+            if (segment.Start > time)
+                break;
+            found = segment;
+        }
+
+        return found ?? (actor.Segments.Count > 0 ? actor.Segments[0] : null);
+    }
+
+    // After the assembly the automatic camera keeps turning about the whole vehicle until the next shot starts, so the end
+    // of the assembly is no cut, as in a live take.
+    private bool HoldsAssemblyCamera(double end)
+    {
+        if (Player.Plan.Starts is not { } starts || Player.Frame is not { } frame)
+            return false;
+        int atEnd = -1;
+        for (int i = 0; i < starts.Shots.Length; i++)
+        {
+            if (starts.Shots[i] is double shotStart && shotStart <= end + 1e-9 && (atEnd < 0 || shotStart >= starts.Shots[atEnd]!.Value))
+                atEnd = i;
+        }
+
+        return frame.ShotIndex == atEnd;
+    }
+
+    private bool HidesForAssembly(Model model) => ReferenceEquals(model, _assemblyModel) && _assembly.Settings is { HideVehicle: true };
+
+    // The automatic assembly camera in the site frame, while the assembly plays with that camera.
+    private CameraPose? AssemblyCameraPose()
+    {
+        if ((_assemblyShow?.Focus ?? _assemblyHold) is not { } focus || _assembly.Settings is not { Camera: AssemblyCameraMode.Auto }
+            || CameraMode != ReplayCameraMode.Take)
+            return null;
+        (double3 origin, doubleQuat orientation) = ReplayCamera.WorldPose(_body, _assemblySample!);
+        var frame = new Basis3(Site.FromEcl(origin), Site.DirectionFromEcl(double3.UnitX.Transform(orientation)),
+            Site.DirectionFromEcl(double3.UnitY.Transform(orientation)), Site.DirectionFromEcl(double3.UnitZ.Transform(orientation)));
+        return PoseMath.ToSiteFrame(focus.Pose(_assemblyTime, AssemblyCamera), frame);
+    }
+
+    /// <summary>The assembly rows of the event log for the take time span (from, to], for a render.</summary>
+    public List<(string Name, string Detail)> AssemblyRows(double from, double to) => _assembly.Rows(from, to);
+
     public void DrawModels(IViewport viewport, int frameIndex)
     {
         _canopyDraws.Clear();
+        if (_assemblyShow is { } show)
+        {
+            double4x4 copy = ModelMatrix(_assemblySample!);
+            show.Draw(viewport, frameIndex, in copy, _assemblyTime, _assembly.Settings?.Crane ?? true);
+        }
+
         foreach ((Model model, ReplaySample sample) in _visible)
         {
+            if (HidesForAssembly(model))
+                continue;
             if (model.PartState != null)
                 ApplyPartState(model, sample.Time);
             if (model.Canopies != null)
@@ -516,7 +644,7 @@ internal sealed class ReplayScene : IDisposable
         {
             foreach ((Model model, ReplaySample sample) in _visible)
             {
-                if (model.Seats.Length == 0 && model.Actor.Kitten == null)
+                if (model.Seats.Length == 0 && model.Actor.Kitten == null || HidesForAssembly(model))
                     continue;
                 double4x4 transform = ModelMatrix(sample);
                 double distance = model.Center.Transform(transform).Length();

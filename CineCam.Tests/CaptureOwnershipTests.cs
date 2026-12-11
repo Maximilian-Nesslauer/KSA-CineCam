@@ -52,6 +52,67 @@ internal static class CaptureOwnershipTests
             finally { Reset(); }
         });
 
+        check("capture: a clean grab holds the part colours from the request to the end of the grab", () =>
+        {
+            Reset();
+            int starts = 0, ends = 0;
+            var restores = new List<bool>();
+            OfflineHooks.CleanGrabStarts = () => starts++;
+            OfflineHooks.CleanGrabEnds = restore => { ends++; restores.Add(restore); };
+            try
+            {
+                OfflineHooks.RequestStill(2, 0);
+                expect(starts == 1 && ends == 0, "the hold starts with the request");
+                ScreenshotCapture native = GameProgram.Instance.Capture;
+                native.Prepare();
+                OfflineHooks.AfterGrab();
+                expect(ends == 0, "the hold stays while the grab is active");
+                native.Abort();
+                OfflineHooks.AfterGrab();
+                OfflineHooks.AfterGrab();
+                expect(starts == 1 && ends == 1 && restores[0], $"the hold ends once after the grab, starts {starts}, ends {ends}");
+
+                OfflineHooks.RequestStill(2, 0);
+                GameProgram.DrawUI = true;
+                OfflineHooks.PostRenderPrefix(native);
+                native.Abort();
+                OfflineHooks.AfterGrab();
+                expect(starts == 2 && ends == 2 && !restores[1], "an interface frame during the hold forgets the colours instead of giving them back");
+            }
+            finally
+            {
+                OfflineHooks.CleanGrabStarts = null;
+                OfflineHooks.CleanGrabEnds = null;
+                Reset();
+            }
+        });
+
+        check("capture: the highlight hold gives back only the colours that nobody changed", () =>
+        {
+            var parts = new Dictionary<string, int> { ["a"] = 2, ["b"] = 0, ["c"] = 3 };
+            var hold = new HighlightHold<string, int>(key => parts[key], (key, value) => parts[key] = value, 0);
+            foreach (string key in parts.Keys.ToArray())
+                hold.Clear(key);
+            expect(hold.Count == 2 && parts.Values.All(v => v == 0), "the set colours are cleared and kept");
+            parts["c"] = 5;
+            hold.Restore();
+            expect(parts["a"] == 2 && parts["b"] == 0 && parts["c"] == 5 && hold.Count == 0, "a colour that the game set in the meantime stays");
+            hold.Restore();
+            expect(parts["a"] == 2, "a second restore changes nothing");
+            hold.Clear("a");
+            hold.Discard();
+            hold.Restore();
+            expect(parts["a"] == 0 && hold.Count == 0, "a discarded hold gives nothing back");
+        });
+
+        check("capture: the take log names the HDR state of the screen", () =>
+        {
+            expect(PictureHdr.LogValue(false, false, "None") == "off", "off");
+            expect(PictureHdr.LogValue(true, false, "None") == "requested, not active", "requested on a screen without HDR");
+            expect(PictureHdr.LogValue(true, true, "Hdr10") == "on (Hdr10)", "on");
+            expect(PictureHdr.Warning.Contains("8-bit SDR"), "the warning names the picture format");
+        });
+
         check("capture: an idle GPU and an unfinished native PNG keep the still's slot", () =>
         {
             Reset();

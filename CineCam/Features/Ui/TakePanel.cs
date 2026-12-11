@@ -38,6 +38,8 @@ internal static class TakePanel
         Widgets.Section(UiText.MessageText("text.8b862ba45dce", "Take"));
         DrawTakeManage(session);
         LookPanel.DrawTake(session);
+        CountdownPanel.DrawTake(session);
+        AssemblyPanel.Draw(session);
         if (replay)
         {
             Widgets.Section(UiText.MessageText("text.02ccb2da2fe0", "Events of the recording"));
@@ -156,6 +158,9 @@ internal static class TakePanel
         {
             if (Widgets.Button(UiText.MessageText("text.a5735683a398", "NEW TAKE"), block.Length == 0, block.Length > 0 ? block : NewTakeTip, Widgets.Tone.Primary))
                 session.AddTake();
+            Widgets.SameLine();
+            if (Widgets.Button(UiText.MessageText("sequence.new_take_button", "NEW LAUNCH SEQUENCE"), block.Length == 0, block.Length > 0 ? block : LaunchSequencePanel.NewTakeTip))
+                LaunchSequencePanel.AddToEditor(session);
             return;
         }
 
@@ -178,9 +183,12 @@ internal static class TakePanel
             {
                 if (ImGui.Selectable(UiText.Control(UiText.MessageText("text.9b6911fb14e4", "New take##cinecam-new-take")).AsSpan(), false))
                     session.AddTake();
+                Widgets.Tip(block.Length > 0 ? block : NewTakeTip);
+                if (ImGui.Selectable(UiText.Control(UiText.MessageText("sequence.new_take_item", "New take: launch sequence##cinecam-new-sequence")).AsSpan(), false))
+                    LaunchSequencePanel.AddToEditor(session);
             }
             finally { ImGui.EndDisabled(); }
-            Widgets.Tip(block.Length > 0 ? block : NewTakeTip);
+            Widgets.Tip(block.Length > 0 ? block : LaunchSequencePanel.NewTakeTip);
         }
         finally
         {

@@ -3,7 +3,9 @@ using Brutal.Logging;
 using Brutal.Numerics;
 using CineCam.Core;
 using CineCam.Director;
+using CineCam.Director.Assembly;
 using CineCam.Director.Quick;
+using CineCam.Features.Assembly;
 using CineCam.Features.Replay;
 using CineCam.Features.Takes;
 using CineCam.Features.TimeOfDay;
@@ -29,6 +31,17 @@ internal static class QuickCamera
     private static double? _speedRequest;
     private static (double Before, double Written)? _pendingSpeed;
 
+    // The quick assembly plays on its own clock, not on the camera session, so another quick camera or the free camera
+    // of the game can take over while it plays, and the assembly mode takes it back. The focus stays after the end, so
+    // the assembly camera keeps its last view.
+    private static readonly Stopwatch AssemblyClock = new();
+    private static double _assemblySkip;
+    private static AssemblyFocus? _assemblyFocus;
+    private static Vehicle? _assemblyVehicle;
+    private static double _assemblyDuration;
+    private static bool _assemblyRestart;
+    private static bool _assemblyEndRequested;
+
     public static QuickOptions Options { get; private set; } = new();
 
     public static bool IsActive => _session != null;
@@ -48,6 +61,16 @@ internal static class QuickCamera
 
     public static FlybyAnchor? FlybyAnchorNow => _session is { Mode: QuickMode.Flyby } s ? s.Anchor : null;
 
+    /// <summary>True while the assembly that the quick page started plays, under any camera.</summary>
+    public static bool AssemblyPlays => AssemblyLive.Owner == AssemblyOwner.Quick;
+
+    public static double AssemblyElapsed => Math.Min(AssemblyTime, _assemblyDuration);
+
+    // The plan time of the quick assembly. An end request skips the clock to the end, so the camera goes to its last view.
+    private static double AssemblyTime => AssemblyClock.Elapsed.TotalSeconds + _assemblySkip;
+
+    public static double AssemblyDuration => _assemblyDuration;
+
     #region Requests
 
     public static void RequestStart(QuickMode mode)
@@ -63,6 +86,16 @@ internal static class QuickCamera
         _stopRequested = true;
         _startRequest = null;
     }
+
+    /// <summary>Builds the vehicle from the start again with the assembly camera.</summary>
+    public static void RequestAssemblyAgain()
+    {
+        RequestStart(QuickMode.Assembly);
+        _assemblyRestart = _startRequest == QuickMode.Assembly;
+    }
+
+    /// <summary>Ends the quick assembly and shows the real vehicle again, under any camera.</summary>
+    public static void RequestAssemblyEnd() => _assemblyEndRequested = true;
 
     public static void RequestNextFlyby() => _nextFlybyRequested = true;
 
@@ -124,6 +157,7 @@ internal static class QuickCamera
         {
             ApplyPendingSpeed();
             ProcessRequests();
+            TickAssembly();
         }
         catch (Exception ex)
         {
@@ -161,7 +195,7 @@ internal static class QuickCamera
             return;
         try
         {
-            Stop(UiText.MessageText("text.e863a5208a80", "the camera mode changed"));
+            Stop(UiText.MessageText("text.e863a5208a80", "the camera mode changed"), endAssembly: false);
         }
         catch (Exception ex)
         {
@@ -178,7 +212,26 @@ internal static class QuickCamera
         if (_stopRequested)
         {
             _stopRequested = false;
-            Stop(UiText.MessageText("text.09d5f0796eec", "stopped by the player"));
+            Stop(UiText.MessageText("text.09d5f0796eec", "stopped by the player"), endAssembly: false);
+        }
+
+        if (_assemblyEndRequested)
+        {
+            _assemblyEndRequested = false;
+            if (AssemblyLive.Owner == AssemblyOwner.Quick)
+            {
+                if (_session?.Mode == QuickMode.Assembly)
+                {
+                    AssemblyLive.End();
+                    _assemblySkip = Math.Max(_assemblyDuration - AssemblyClock.Elapsed.TotalSeconds, 0.0);
+                }
+                else
+                {
+                    EndQuickAssembly();
+                }
+
+                Status = UiText.MessageText("assembly.quick_ended", "The assembly ended. The real vehicle shows again.");
+            }
         }
 
         if (_startRequest is QuickMode mode)
@@ -186,6 +239,8 @@ internal static class QuickCamera
             _startRequest = null;
             Start(mode);
         }
+
+        _assemblyRestart = false;
 
         Session? session = _session;
         if (session == null)
@@ -230,6 +285,7 @@ internal static class QuickCamera
             // A mode change keeps the rig, so the stop gives back the camera from before the first mode.
             running.Begin(mode);
             Status = UiText.Format("text.dded112742f6", $"{Describe(mode)} on.");
+            BeginAssembly(running);
             return;
         }
 
@@ -252,11 +308,100 @@ internal static class QuickCamera
 
         Status = UiText.Format("text.dded112742f6", $"{Describe(mode)} on.");
         DefaultCategory.Log.Info($"[CineCam] Quick camera {mode} started on {vehicle.Id}.");
+        BeginAssembly(session);
     }
 
-    // Acts at once, not at the next frame, because a take or a replay that starts needs the camera.
-    public static void Stop(string reason)
+    // The assembly mode builds the vehicle from the click, or takes back an assembly of this vehicle that still plays
+    // under another camera. Another mode leaves the assembly playing.
+    private static void BeginAssembly(Session session)
     {
+        bool restart = _assemblyRestart;
+        _assemblyRestart = false;
+        if (session.Mode != QuickMode.Assembly)
+            return;
+        if (!restart && AssemblyLive.Owner == AssemblyOwner.Quick && ReferenceEquals(_assemblyVehicle, session.Scene.Vehicle))
+            return;
+        EndQuickAssembly();
+        var warnings = new List<string>();
+        string? why = AssemblyLive.Begin(AssemblyOwner.Quick, session.Scene.Vehicle, new AssemblyOptions(), true, true, warnings);
+        if (why != null)
+        {
+            Stop(UiText.Format("assembly.quick_failed", $"the assembly cannot play: {why}"));
+            return;
+        }
+
+        foreach (string warning in warnings)
+            DefaultCategory.Log.Info($"[CineCam] Assembly of {session.Scene.Vehicle.Id}: {warning}");
+        // The copy is built over the next frames, and the clock of the assembly starts when it is done.
+        _assemblyFocus = null;
+        _assemblyVehicle = session.Scene.Vehicle;
+        _assemblyDuration = 0.0;
+        _assemblySkip = 0.0;
+        AssemblyClock.Reset();
+    }
+
+    // Moves the quick assembly to the time of its clock and ends it after its last step, under any camera. Without a
+    // quick camera the guards of the camera session do not run, so the assembly also ends here when the player
+    // controls another vehicle or opens the editor.
+    private static void TickAssembly()
+    {
+        if (AssemblyLive.Owner != AssemblyOwner.Quick)
+            return;
+        Vehicle? controlled = Program.ControlledVehicle;
+        if (controlled == null || !ReferenceEquals(controlled, _assemblyVehicle) || Program.Editor != null)
+        {
+            EndQuickAssembly();
+            Status = UiText.MessageText("assembly.quick_left", "The assembly ended because its vehicle is no longer in flight view.");
+            return;
+        }
+
+        if (_assemblyFocus == null)
+        {
+            if (AssemblyLive.Advance(out string? error) is not { } show)
+            {
+                if (error != null)
+                {
+                    EndQuickAssembly();
+                    Status = UiText.Format("assembly.quick_failed", $"the assembly cannot play: {error}");
+                }
+
+                return;
+            }
+
+            foreach (string warning in show.Plan.Warnings)
+                DefaultCategory.Log.Info($"[CineCam] Assembly of {controlled.Id}: {warning}");
+            _assemblyFocus = show.Focus;
+            _assemblyDuration = show.Duration;
+            AssemblyClock.Restart();
+        }
+
+        double planTime = AssemblyTime;
+        AssemblyLive.PlanTime = Math.Min(planTime, _assemblyDuration);
+        if (planTime < _assemblyDuration)
+            return;
+        AssemblyLive.End();
+        Status = _session?.Mode == QuickMode.Assembly
+            ? UiText.MessageText("assembly.quick_done", "The assembly is done. The camera rests on the vehicle.")
+            : UiText.MessageText("assembly.quick_done_other", "The assembly is done. The real vehicle shows again.");
+    }
+
+    private static void EndQuickAssembly()
+    {
+        if (AssemblyLive.Owner == AssemblyOwner.Quick)
+            AssemblyLive.End();
+        _assemblyFocus = null;
+        _assemblyVehicle = null;
+        _assemblyDuration = 0.0;
+        _assemblySkip = 0.0;
+        AssemblyClock.Reset();
+    }
+
+    // Acts at once, not at the next frame, because a take or a replay that starts needs the camera. A take, a replay or
+    // an unload also ends the quick assembly; the player's stop and a change to the free camera leave it playing.
+    public static void Stop(string reason, bool endAssembly = true)
+    {
+        if (endAssembly)
+            EndQuickAssembly();
         Session? session = _session;
         if (session == null)
             return;
@@ -294,6 +439,8 @@ internal static class QuickCamera
         _nextFlybyRequested = false;
         _partStepRequest = 0;
         _speedRequest = null;
+        _assemblyRestart = false;
+        _assemblyEndRequested = false;
         try
         {
             Stop(UiText.MessageText("text.980de862a114", "the mod unloaded"));
@@ -348,6 +495,7 @@ internal static class QuickCamera
         QuickMode.Orbit => UiText.MessageText("text.29ac7e56b3b4", "Orbit"),
         QuickMode.Onboard => "Onboard",
         QuickMode.GroundTracker => UiText.MessageText("text.339f3250d9a4", "Ground tracker"),
+        QuickMode.Assembly => UiText.MessageText("assembly.quick_name", "Assembly"),
         _ => mode.ToString(),
     };
 
@@ -469,6 +617,7 @@ internal static class QuickCamera
             QuickMode.Orbit => OrbitPose(session, world, realDt),
             QuickMode.Onboard => OnboardPose(session, world),
             QuickMode.GroundTracker => TrackerPose(session, body, world, realDt),
+            QuickMode.Assembly => AssemblyPose(session),
             _ => null,
         };
 
@@ -552,6 +701,19 @@ internal static class QuickCamera
             return null;
         CameraPose pose = QuickMath.OnboardPose(min, max, world.Length, Options.OnboardTowardNose, Options.Fov);
         return PoseMath.ToSiteFrame(pose, world.Vehicle);
+    }
+
+    private static readonly AssemblyCameraOptions AssemblyCamera = new();
+
+    // After the assembly the camera rests on its last view of the whole vehicle, which shows again.
+    private static CameraPose? AssemblyPose(Session session)
+    {
+        if (_assemblyFocus is not { } focus || !ReferenceEquals(_assemblyVehicle, session.Scene.Vehicle))
+            return null;
+        double planTime = AssemblyTime;
+        Vehicle vehicle = session.Scene.Vehicle;
+        Basis3 frame = AssemblyLive.AssemblyFrame(vehicle, ecl => QuickScene.ToV3(ecl - vehicle.GetPositionEcl()), QuickScene.ToV3);
+        return PoseMath.ToSiteFrame(focus.Pose(planTime, AssemblyCamera), frame);
     }
 
     private static CameraPose? TrackerPose(Session session, Celestial body, QuickWorld world, double realDt)

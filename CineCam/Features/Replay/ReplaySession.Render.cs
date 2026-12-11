@@ -6,6 +6,7 @@ using CineCam.Core;
 using CineCam.Director;
 using CineCam.Director.Replay;
 using CineCam.Editing;
+using CineCam.Features.Look;
 using CineCam.Features.Takes;
 using CineCam.Features.Ui;
 using HarmonyLib;
@@ -231,8 +232,10 @@ internal static partial class ReplaySession
         {
             if (file.Capture.Scale != 1)
                 DefaultCategory.Log.Warning("[CineCam] The capture scale is ignored. The pictures have the size of the game window.");
-            ReplayRenderRow start = new(0.0, job.Start, 1, "take", UiText.MessageText("text.cced28c6dc3f", "start"), UiText.Format("", $"take={take.Name}; source=replay; recording={_replayId}; range={(range == ReplayRenderRange.FromCurrent ? "current" : "whole")}; takeStart={job.Start:F3}; takeEnd={job.End:F3}; fps={job.Fps}; pictures={job.Total}; grab={OfflineHooks.GrabName(file.Capture.Grab)}"));
+            ReplayRenderRow start = new(0.0, job.Start, 1, "take", UiText.MessageText("text.cced28c6dc3f", "start"), UiText.Format("", $"take={take.Name}; source=replay; recording={_replayId}; range={(range == ReplayRenderRange.FromCurrent ? "current" : "whole")}; takeStart={job.Start:F3}; takeEnd={job.End:F3}; fps={job.Fps}; pictures={job.Total}; grab={OfflineHooks.GrabName(file.Capture.Grab)}; hdr={HdrState.LogValue()}"));
             ReplayRenderLog.Write(log, start, plan, run.FlightStart);
+            if (HdrState.Active)
+                ReplayRenderLog.Write(log, start with { Kind = "warning", Name = "hdr", Detail = PictureHdr.Warning }, plan, run.FlightStart);
             ReplayRenderLog.Write(log, start with { Kind = "take", Name = "offline", Detail = $"fps={OfflineOutput.FormatFps(job.Fps)}; frames={frames}" },
                 plan, run.FlightStart);
 
@@ -411,6 +414,16 @@ internal static partial class ReplaySession
         List<ReplayRenderRow> rows = ReplayRenderLog.FrameRows(take, frame, run.Job, index, out bool cut);
         foreach (ReplayRenderRow row in rows)
             ReplayRenderLog.Write(run.Log, row, run.Plan, run.FlightStart);
+        double time = run.Job.TakeTime(index);
+        double before = index == 0 ? time - 1e-9 : run.Job.TakeTime(index - 1);
+        foreach ((string name, string detail) in scene.AssemblyRows(before, time))
+        {
+            ReplayRenderLog.Write(run.Log, new ReplayRenderRow(run.Job.VideoSeconds(index), time, picture, "assembly", name, detail), run.Plan, run.FlightStart);
+            ApiFeed.Assembly(name, detail, time);
+            if (!IsCurrentRender(run, scene))
+                return cut;
+        }
+
         return cut;
     }
 

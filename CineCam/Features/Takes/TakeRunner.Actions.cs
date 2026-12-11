@@ -1,5 +1,4 @@
 using System.Globalization;
-using Brutal.GlfwApi;
 using Brutal.Logging;
 using CineCam.Director;
 using KSA;
@@ -85,16 +84,18 @@ internal static partial class TakeRunner
                 return StageVerdict.Skip;
         }
 
+        // The game takes no staging key from a vehicle without full authority, so neither does the take.
+        if (Countdown.CountdownIgnition.ControlBlock(vehicle) is { } control)
+        {
+            DefaultCategory.Log.Warning($"[CineCam] {path} ({name}) skipped: {control}.");
+            WriteRow(take, "warning", name, $"{path}: skipped; {control}; {state}", t);
+            return StageVerdict.Skip;
+        }
+
         // Vehicle input handling calls SequenceList.ActivateNextSequence on the release of
         // InputAction.CameraUp, the staging key. Going through the input buffer stages at the same
         // place in the frame as a key press, which a direct call would not.
-        InputEvents.VehicleInputBuffer.Add(new InputEvents.VehicleInputData
-        {
-            Vehicle = vehicle,
-            Action = InputAction.CameraUp,
-            KeyAction = GlfwKeyAction.Release,
-            Modifiers = default,
-        });
+        Countdown.CountdownIgnition.SendStageKey(vehicle);
         DefaultCategory.Log.Info(FormattableString.Invariant($"[CineCam] {path} ({name}) sent the staging key at {t:F1} s; {state}."));
         WriteRow(take, "action", name, $"{path}; {decision.Reason}; {state}", t);
         return StageVerdict.Fire;

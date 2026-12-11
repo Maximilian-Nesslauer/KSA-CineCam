@@ -21,6 +21,7 @@
     <Compile Include="..\CineCam\Features\Takes\CheckpointLoadGuard.cs" Link="CheckpointLoadGuard.cs" />
     <Using Include="CineCam.Localization" />
     <None Include="..\tools\LocalizationCheck\shots.json" Link="LocalizationShots.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Assembly\*.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\CineCam\Localization\*.cs" Link="Localization\%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\CineCam\Localization\*.json" LogicalName="CineCam.Localization.%(Filename)%(Extension)" />
     <Compile Include="..\CineCam\Director\**\*.cs" Link="Director\%(RecursiveDir)%(Filename)%(Extension)" />

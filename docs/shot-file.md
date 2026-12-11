@@ -34,7 +34,7 @@ Top level fields:
 | `keepOut` | Boxes the camera must stay out of, see the keep-out boxes. A take can set its own `keepOut`, and then the take wins |
 | `takes` | The list of takes. A file with one take can keep `camera` and `speed` at the top level |
 
-A take has `name`, `default` (the take that starts without a name), `site`, `anchor`, `checkpoint`, `autoStart`, `autoStartDelay`, `pauseAt`, `preRoll`, `sound`, `picture`, `exactApsides`, `camera` (a list of shots, at least one), `speed` (a list of speed keys) and `actions` (a list of actions). A file with one take and no `takes` list has these fields at the top level.
+A take has `name`, `default` (the take that starts without a name), `site`, `anchor`, `checkpoint`, `autoStart`, `autoStartDelay`, `pauseAt`, `preRoll`, `sound`, `picture`, `assembly`, `countdown`, `exactApsides`, `camera` (a list of shots, at least one), `speed` (a list of speed keys) and `actions` (a list of actions). A file with one take and no `takes` list has these fields at the top level.
 
 `anchor` is a point on a body that is the origin of the site frame when no Landmark is named: `{ "body": "Earth", "latitude": 28.6, "longitude": -80.6, "altitude": 0 }`. Latitude and longitude are in degrees (north and east are positive, longitude 0 is the 0 meridian of the body), and `altitude` is in meters above the terrain (default 0). When a take names a `site` too, the Landmark wins and the anchor has no effect.
 
@@ -146,7 +146,7 @@ A `cue` changes nothing in the flight. It gives its name to other mods at its ti
 
 The rest of this section is about the stage action.
 
-A `stage` action sends the staging key of the game for the controlled vehicle. The key fires the next sequence that was not fired yet, in order, and it cannot pick a number. With `sequence` set, the action fires only when that sequence is the next one. If an earlier sequence has not fired yet, the action waits up to 10 seconds of take time for it and then is skipped. If a later sequence is next, or none is left, the action is skipped at once. The log says why. An action that waits holds back the actions after it.
+A `stage` action sends the staging key of the game for the controlled vehicle. The key fires the next sequence that was not fired yet, in order, and it cannot pick a number. With `sequence` set, the action fires only when that sequence is the next one. If an earlier sequence has not fired yet, the action waits up to 10 seconds of take time for it and then is skipped. If a later sequence is next, or none is left, or the vehicle has no full control (an uncrewed vehicle without signal), the action is skipped at once. The log says why. An action that waits holds back the actions after it.
 
 - The key goes through the input queue of the vehicle (`InputEvents.VehicleInputBuffer` with `InputAction.CameraUp` on key release), the same path as a key press, so another mod that patches `SequenceList.ActivateNextSequence` handles it as staging by the player.
 - The action checks `SequenceList.GetNextSequenceNumber()` first. It sends at most one key until the active sequence has changed, and a key that does not take effect for 2 seconds counts as lost.
@@ -179,6 +179,89 @@ A sequence whose parts all leave the vehicle when it fires, for example a fairin
 ```
 
 `"exactApsides": true` makes an offline capture land a picture exactly on each apoapsis and periapsis that the orbit of the vehicle forecasts, in the same free flight as the `apoapsis` and `periapsis` events: no ground contact, outside the atmosphere, a closed orbit, and on a body without an atmosphere a periapsis above the terrain. When an apsis is less than two pictures ahead, the two pictures before it share the way, so no picture steps less than half of the normal step, and the game time after the apsis is a little behind the speed track (less than one picture step). The log gets an `info` row `exactTime` that names the picture and the game time. A realtime take ignores the field.
+
+## Launch countdown
+
+`countdown` gives a take a launch clock: it counts from T-minus the length to T-0, can hold, and after the ignition shows the time since the ignition (T+). The clock has the look of the game consoles: the digits in the gauge font, a status line (`GO`, `HOLD`, `WAITING FOR IGNITION`, `IGNITION`, `LIFTOFF`, `ABORT`), a progress bar and, after an abort, its reason.
+
+| Field | Meaning |
+| --- | --- |
+| `length` | Seconds of the count, 1 to 3600. Default 10 |
+| `at` | When the count starts: a take time in seconds, an object with `event` and `delay` as for a shot, or `"manual"` for the countdown key, the console command or the button. Default the take start. A negative delay is set to 0 |
+| `ignite` | `true` makes CineCam start the engines at T-0, see below. Default `false` |
+| `sequence` | With `ignite`: the sequence that must be the next one at T-0 |
+| `t0` | `"take"` (default) counts the length on the take time. `"launchProvider"` ends the count at the launch time that a flight computer mod publishes, see below |
+| `igniteLead` | With `ignite`: the frames, 0 to 10, by which the engine start comes before T-0. Default the frames that CineCam measured on this vehicle, see below |
+| `holds` | Built-in holds: a list of `{ "at": -10, "seconds": 8 }`. `at` is a countdown value from minus the length up to but not including 0 |
+| `showAfter` | Seconds that the clock shows after the ignition. Default 10 |
+| `waitTimeout` | Seconds at T-0 without an ignition, after which the count ends as aborted. Default 20 |
+| `overlay` | `show` (default `true`), `position` (`bottom`, `top`, `bottom-left`, `bottom-right`), `style` (see below) and `scale` (0.25 to 4) |
+
+```json
+"countdown": {
+  "length": 30,
+  "at": { "event": "mark" },
+  "holds": [ { "at": -10, "seconds": 8 } ],
+  "overlay": { "position": "bottom-left" }
+}
+```
+
+The `style` of the overlay sets the look of the clock: `webcast` has no box, only a soft dark band along the edge of the picture, a small `T-` and large digits; `minimal` (the default) is the digits and a status dot with a soft shadow; `glass` puts the clock on a small translucent panel with a thin border; `console` is a small translucent copy of the bezel of the game consoles with the digits in the gauge font. The `glass` and `console` panels always keep one line for the reason of an abort, so they do not change their size when it comes; `webcast` and `minimal` have no box and take room for it only while it shows. Every style shows the status, the progress, the reason of an abort and the fades.
+
+The count runs on the take time, the time of the video. It stops with a pause for an edit, and it holds while the sim stands still. At a sim speed other than 1x it still counts in take time, so a speed key changes the game speed and not the pace of the count. The player can hold, resume and abort the count with the countdown key, the console command `cinecam_countdown start|hold|resume|abort` and the buttons of the timeline.
+
+By default the countdown does not start the engines. It follows the launch that the player or a flight computer starts: an ignition before T-0 ends the count at once (the step `early`) and the clock goes to T+0. At T-0 without an ignition the clock shows `WAITING FOR IGNITION`, and after `waitTimeout` it ends as aborted with the reason `no ignition`. A flight computer can read the time of T-0 from the integration API.
+
+With `"ignite": true`, CineCam presses the engine start and then the staging key, once per countdown and never again in the take. The game applies the keys in the next frame and lights the engines some frames later, so CineCam sends the keys that many frames before T-0 and the first thrust lands on T-0. The count still shows T-0 at T-0, the row `t0` stays at T-0, and the row `ignite` has the time and the countdown value of the send. A thrust that comes a frame before T-0 counts as the ignition at T-0, not as an early one. After the send the count cannot hold any more, but it can still abort. The frames from the keys to the first thrust depend on the vehicle: the stock Rocket needs 2, a vehicle with a longer propellant feed can need more. CineCam measures them at each launch and writes the row `info ignitionLead` with `frames=<measured>; lead=<sent>`; the next countdown of a vehicle with the same name in this game uses the measured frames. The first countdown of a vehicle uses 2, and `igniteLead` sets a fixed number (0 sends in the frame of T-0). CineCam sends the keys only when, in that frame, the vehicle stands on the ground, no sequence has fired, no engine runs, the burn mode is manual, the vehicle has full control (an uncrewed vehicle without signal has not, and the reason says "no signal" with the cause), the sim runs at 1x, the throttle is above 0 and the staging key of an action is not still in the queue. A failed check ends the count as aborted with the reason in the log. Without an ignition 5 seconds after the keys, the count ends as aborted too. A dry run never starts the engines. Do not use `ignite` together with a flight computer that launches by itself. A warning at T-10 says when the throttle is 0, the burn mode is not manual or the vehicle has no full control.
+
+With `"t0": "launchProvider"`, a flight computer mod sets T-0 (see [the integration page](integration.md#a-flight-computer-sets-t-0)). The count starts at its trigger at the value of the published launch time, and it follows the time when the flight computer moves it (the step `retime`). The flight computer launches, so `ignite` and the holds of the take do not apply (the reader warns), and the countdown key and the buttons do not hold the count; an abort still works. A flight computer that takes its time back less than 0.5 s before it, or after it, has launched, and the count waits at T-0 for the ignition. Without a published time the clock shows `WAITING FOR THE FLIGHT COMPUTER` (the step `standby`) and ends as aborted after `waitTimeout` with the reason `no launch time from the flight computer`. An ignition before T-0 ends the count with `early`, as in a count of the take.
+
+In a replay and its render, the clock follows the countdown that the flight recording kept. A recording without one puts T-0 exactly on the recorded ignition, and a recording without an ignition starts the count at its trigger. An older version of CineCam keeps the `countdown` field of a take as an unknown field and writes it back.
+
+## Assembly of a take
+
+`assembly` builds the vehicle piece by piece while it stands on the pad, as in an assembly building: the ground gear first, then the first stage (a long one is built lying on the ground and raised), side boosters slid in, upper stages lifted by a crane and lowered, the payload, and the fairing halves last. The pieces come from the part tree and the enabled decouplers of the vehicle, and each piece is built from the bottom up along its connections. CineCam draws a copy of the vehicle for it; the real vehicle stays where it is, nothing of the flight changes, and the real vehicle shows again at the end. The take defines the assembly, so a recording of the take needs no extra data: a replay and a render build the copy from the recorded vehicle of the segment that the take follows.
+
+| Field | Meaning |
+| --- | --- |
+| `at` | When it starts, a trigger as for a shot: a take time, or an event with a delay. Default: the take start. A negative delay is set to 0 |
+| `targetDuration` | The length in seconds, 5 to 3600. Every move is scaled to fit. Without it the length follows the size of the vehicle |
+| `erect` | `auto` (default) builds a first stage that is at least three times as long as it is wide lying on the ground and raises it. `on` always does it, `off` builds it standing |
+| `bay` | `+y`, `-y`, `+z` or `-z` in the axes of the vehicle: the side where pieces wait and the first stage lies. `auto` or no value takes the side away from the ground gear and the side boosters |
+| `hideVehicle` | `true` (default) hides the real vehicle while the copy plays. `false` keeps it in the picture |
+| `crane` | `true` (default) draws a thin cable and a hook that come down from above the vehicle and hold a piece while it is lifted over from the bay or slid in from the side, and go up after it. `false` leaves them out. They are part of the scene, so they show in every picture of a render |
+| `camera` | `shots` (default) keeps the shots of the take. `auto` gives the camera to the automatic assembly camera while the assembly plays: it opens close on the first parts, frames the place where each part lands with the parts around it, keeps a piece that moves, the place where it lands and, for a crane lift or a slide, the whole stack in the picture, and turns slowly from the side where the pieces wait to a three-quarter view of the whole vehicle. It rests on that view until the next shot starts, so the end is no cut. The camera is the same in a replay and a render |
+| `pieces` | Optional changes to single pieces, see below. Without it the planner decides everything |
+
+```json
+"assembly": { "at": 2, "targetDuration": 40, "camera": "auto" }
+```
+
+### Changes to single pieces
+
+The planner gives the order and the motion of every piece. `pieces` changes them for single pieces, and the planner applies each change within its rules. The editor writes this list (see [the guide](guide.md#assembly-of-a-take)); each entry names one piece by its `key`.
+
+| Field | Meaning |
+| --- | --- |
+| `key` | The piece: the key of its lowest part and the template id of that part, such as `"2:CoreServiceModuleA_Prefab_SetA2DoubleA"`. Part keys count the parts depth first from the root part of the vehicle, so the key stays the same for one vehicle across game starts and in a replay of its recording. The key of any copy of a symmetry set names the whole set |
+| `order` | The wanted place in the order list, 0 first. The other pieces keep their order around it. A piece never comes before every piece that it joins, and a fairing never before the payload that it closes around: such a piece waits until they are placed, and the plan warns about it. The ground gear and the first stage keep their places at the start |
+| `motion` | `auto` (default) chooses by the kind of the piece. `crane` builds it in the bay, lifts it above everything placed and lowers it. `inPlace` builds it part by part at its final place. `slide` builds it on the ground beside the piece that it joins, raises it to its height and slides it in from the side. The first stage and the ground gear are always built in place, and `erect` decides if the first stage is raised |
+| `skip` | `true` shows the piece at its place from the start and does not build it. Other pieces can join it. CineCam shows it from the start, and does not hide it until the end, because a whole piece that appears in one frame at the end draws the eye, and the pieces that join it would hang in the air |
+| `pace` | A factor from 0.25 to 4 on the time of every step of the piece: `2` takes twice as long. `targetDuration` still scales the whole plan |
+
+```json
+"assembly": {
+  "camera": "auto",
+  "pieces": [
+    { "key": "2:CoreServiceModuleA_Prefab_SetA2DoubleA", "order": 1, "motion": "slide" },
+    { "key": "0:CoreCommandA_Prefab_MediumCapsuleVariantA", "pace": 1.5 }
+  ]
+}
+```
+
+A key that names no piece of the vehicle, for example after the vehicle changed, is ignored, and the plan says once how many were ignored. An older version of CineCam keeps the field and gives it no effect. The writer leaves out an entry that changes nothing, and leaves out `pieces` when no entry is left.
+
+The assembly plays once per run. A dry run shows it, a shot preview does not, and a pause for an edit holds it. The copy is drawn by the frame of the vehicle in each frame, so a vehicle that moves takes the copy with it. Crew in their seats, the plumes and the parachutes of the vehicle do not show in the copy. The event log gets the rows of the kind `assembly`: `start` (with the part, piece and step counts and the length), one `piece` row for each move of whole pieces and for the raise of the first stage, and `end`. The console command `cinecam_assembly export [vehicle id]` writes the files of the assembly of the controlled or the named vehicle, see the integration notes.
 
 ## Capture options
 
@@ -268,6 +351,8 @@ The file runs in real time, also through a pause for an edit, as a screen record
 
 The row of a shot with a name has `name=<name>` in its detail.
 
+A take with a countdown writes rows of the kind `countdown`. A step of the count has its name (`start`, `hold`, `resume`, `abort`, `t0`, `ignite`, `early`, `ignition`, `liftoff`, `standby`, `retime`) and `value=<countdown seconds>` in its detail, plus the reason of a hold or an abort. A count with T-0 from the launch provider writes a row `provider` for each new launch time, with `source=<mod>; gameSeconds=<launch time>; inSeconds=<seconds to it>`, or `cleared`. The `realSeconds` of a step is its exact take time, which can be a little before the frame that found it.
+
 `scripts/events-to-markers.py` turns the event log into markers for a video editor, so the cuts can follow the flight. It needs Python 3 and nothing else.
 
 ```
@@ -281,7 +366,7 @@ It writes `markers.edl` and `markers.csv`. The CSV has the columns `timecode`, `
 | `--fps` | Frame rate of the timeline. Default 60. |
 | `--start-tc` | Start timecode of the timeline. Default `01:00:00:00`. |
 | `--flash-seconds`, `--flash-frames` | Where the white frame is in the video. Default 0. The video clip must start at the start of the timeline. |
-| `--kinds` | The kinds of rows to include, comma separated, or `all`. Default `event,shot,speed,action,cue`. |
+| `--kinds` | The kinds of rows to include, comma separated, or `all`. Default `event,shot,speed,action,cue,countdown,assembly`. A row of the kind `assembly` that moves a piece is named after the label of its step. |
 | `--no-pause-shift` | Do not add the length of earlier pauses to the later rows. |
 | `-o` | Output path without extension. |
 
@@ -296,7 +381,7 @@ The columns of `events.csv`:
 | `missionSeconds` | Seconds since the ignition, or 0 before it |
 | `simSpeed` | The sim speed |
 | `frame` | The picture number of an offline capture, empty in real time |
-| `kind` | `take`, `event`, `shot`, `speed`, `action`, `cue`, `pause`, `marker`, `info` or `warning` |
+| `kind` | `take`, `event`, `shot`, `speed`, `action`, `cue`, `countdown`, `assembly`, `pause`, `marker`, `info` or `warning` |
 | `name` | The event, shot or key, or the name of a cue |
 | `detail` | More text |
 

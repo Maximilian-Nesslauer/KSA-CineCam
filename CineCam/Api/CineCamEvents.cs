@@ -40,6 +40,22 @@ public static class CineCamEvents
     /// <summary>A cue of the take fired: its name as the take writes it, the take seconds and the game seconds.</summary>
     public static event Action<string, double, double>? Cue;
 
+    /// <summary>
+    /// A step of the launch countdown: the step ("start", "hold", "resume", "abort", "t0", "ignite", "early",
+    /// "ignition", "liftoff", and for a count with T-0 from a flight computer "standby" and "retime"), the countdown
+    /// seconds (negative before T-0; "ignite" is negative when CineCam starts the engines a few frames before T-0) and
+    /// the take seconds. In one frame it
+    /// comes after the flight events and before the shots and the cues. A countdown of the Quick page raises it
+    /// without a take, with the seconds of its own clock.
+    /// </summary>
+    public static event Action<string, double, double>? Countdown;
+
+    /// <summary>
+    /// The assembly of the take moved on: the kind ("start", "piece" when whole pieces move to their place or the base
+    /// piece is raised, "end"), the detail of the row of the event log, and the take seconds.
+    /// </summary>
+    public static event Action<string, string, double>? Assembly;
+
     /// <summary>CineCam hid the game interface (true) or showed it again (false), see <see cref="InterfaceHidden"/>.</summary>
     public static event Action<bool>? InterfaceChanged;
 
@@ -99,6 +115,95 @@ public static class CineCamEvents
     public static string[] PassedCues => [.. Passed];
 
     private static readonly List<string> Passed = new();
+
+    /// <summary>
+    /// "armed", "counting", "hold", "waiting" (T-0 without an ignition), "igniting" (T-0 after CineCam started the
+    /// engines), "flight", "liftoff" or "aborted", and empty while no countdown clock shows.
+    /// </summary>
+    public static string CountdownStatus { get; private set; } = "";
+
+    /// <summary>The countdown value in seconds, negative before T-0 and the time since the ignition after it, or NaN.</summary>
+    public static double CountdownSeconds { get; private set; } = double.NaN;
+
+    /// <summary>The length of the count in seconds, or NaN.</summary>
+    public static double CountdownLength { get; private set; } = double.NaN;
+
+    /// <summary>
+    /// The game seconds at which a live count reaches T-0 at the current sim speed, or of the ignition after it. NaN
+    /// during a hold, in a replay and while no count runs. A flight computer can launch at this time.
+    /// </summary>
+    public static double CountdownT0GameSeconds { get; private set; } = double.NaN;
+
+    /// <summary>
+    /// The game seconds at which a flight computer mod plans to launch, from <see cref="PublishPlannedLaunch"/>, or NaN.
+    /// A countdown with T-0 from the launch provider ends at this time.
+    /// </summary>
+    public static double PlannedLaunchGameSeconds => _plannedLaunch.GameSeconds;
+
+    /// <summary>The name of the mod that published <see cref="PlannedLaunchGameSeconds"/>, or empty.</summary>
+    public static string PlannedLaunchSource => _plannedLaunch.Source;
+
+    #endregion
+
+    #region Planned launch
+
+    /// <summary>The longest source name that <see cref="PublishPlannedLaunch"/> takes.</summary>
+    public const int MaxSourceLength = 64;
+
+    /// <summary>The source, the time and the version of the planned launch as one value, so a reader never mixes two of them.</summary>
+    internal sealed record PlannedLaunchValue(string Source, double GameSeconds, int Version)
+    {
+        /// <summary>The seconds from the game time <paramref name="now"/> to the launch time, or null when no time is published or it has passed.</summary>
+        public double? SecondsAhead(double now) => Source.Length > 0 && double.IsFinite(GameSeconds) && GameSeconds > now ? GameSeconds - now : null;
+
+        /// <summary>True when a source published a launch time that is not after the game time <paramref name="now"/>.</summary>
+        public bool HasPassed(double now) => Source.Length > 0 && double.IsFinite(GameSeconds) && GameSeconds <= now;
+    }
+
+    // A new value replaces the whole record, so a reader on another thread sees the source and the time of one call.
+    private static volatile PlannedLaunchValue _plannedLaunch = new("", double.NaN, 0);
+
+    internal static PlannedLaunchValue PlannedLaunch => _plannedLaunch;
+
+    /// <summary>Rises at each change of the planned launch, so a reader can see a new value that equals an old one.</summary>
+    internal static int PlannedLaunchVersion => _plannedLaunch.Version;
+
+    /// <summary>
+    /// A flight computer mod tells CineCam the game seconds at which it will launch, so that a countdown can end at
+    /// that time. Call it on the main thread of the game, again whenever the time changes. The last call wins, from
+    /// any source. A source name that is empty or longer than <see cref="MaxSourceLength"/> characters, or a time that
+    /// is not a finite number, is ignored and logged once.
+    /// </summary>
+    /// <param name="source">The name of the calling mod, for the log and the status of the clock.</param>
+    public static void PublishPlannedLaunch(string source, double gameSeconds)
+    {
+        string name = source?.Trim() ?? "";
+        if (name.Length is 0 or > MaxSourceLength || !double.IsFinite(gameSeconds))
+        {
+            if (Reported.Add("PublishPlannedLaunch:" + name))
+                ErrorLog?.Invoke(FormattableString.Invariant($"[CineCam] PublishPlannedLaunch(\"{name}\", {gameSeconds}) was ignored: the source needs 1 to {MaxSourceLength} characters and the time a finite number."));
+            return;
+        }
+
+        PlannedLaunchValue current = _plannedLaunch;
+        if (name == current.Source && gameSeconds.Equals(current.GameSeconds))
+            return;
+        _plannedLaunch = new PlannedLaunchValue(name, gameSeconds, current.Version + 1);
+    }
+
+    /// <summary>
+    /// The flight computer mod takes its launch time back after its own abort or recycle. Keep the time published
+    /// through the launch: a count that reached T-0 waits for the ignition either way. Only the source that published
+    /// the current time clears it, so a mod cannot clear the time of another one. The time stays over a load of a save,
+    /// so publish it again or clear it after a load.
+    /// </summary>
+    public static void ClearPlannedLaunch(string source)
+    {
+        PlannedLaunchValue current = _plannedLaunch;
+        if (current.Source.Length == 0 || !string.Equals(source?.Trim(), current.Source, StringComparison.Ordinal))
+            return;
+        _plannedLaunch = new PlannedLaunchValue("", double.NaN, current.Version + 1);
+    }
 
     #endregion
 
@@ -171,6 +276,24 @@ public static class CineCamEvents
         Invoke(Cue, nameof(Cue), h => h(name, takeSeconds, gameSeconds));
     }
 
+    internal static void RaiseCountdown(string step, double countdownSeconds, double takeSeconds) =>
+        Invoke(Countdown, nameof(Countdown), h => h(step, countdownSeconds, takeSeconds));
+
+    internal static void SetCountdown(string status, double seconds, double length, double t0GameSeconds)
+    {
+        CountdownStatus = status;
+        bool shown = status.Length > 0;
+        CountdownSeconds = shown ? seconds : double.NaN;
+        CountdownLength = shown ? length : double.NaN;
+        CountdownT0GameSeconds = shown ? t0GameSeconds : double.NaN;
+    }
+
+    internal static void RaiseAssembly(string kind, string detail, double takeSeconds)
+    {
+        if (IsTakeRunning)
+            Invoke(Assembly, nameof(Assembly), h => h(kind, detail, takeSeconds));
+    }
+
     /// <summary>Raises <see cref="InterfaceChanged"/> only when the value differs from the last one.</summary>
     internal static void SyncInterface(bool hidden)
     {
@@ -222,11 +345,15 @@ public static class CineCamEvents
         ShotStarted = null;
         FlightEvent = null;
         Cue = null;
+        Assembly = null;
         InterfaceChanged = null;
         ReplayOpened = null;
         ReplayClosed = null;
         RenderStarted = null;
         RenderEnded = null;
+        Countdown = null;
+        SetCountdown("", 0.0, 0.0, 0.0);
+        _plannedLaunch = new PlannedLaunchValue("", double.NaN, _plannedLaunch.Version + 1);
         IsTakeRunning = false;
         TakeName = "";
         TakeMode = "";

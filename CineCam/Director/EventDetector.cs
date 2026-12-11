@@ -205,7 +205,9 @@ public sealed class EventDetector
     public static List<EventName> Watched(Take take, IReadOnlyDictionary<string, string> aliases)
     {
         var result = new List<EventName>();
-        foreach (Trigger trigger in take.Shots.Select(s => s.At).Concat(take.Speed.Select(k => k.At)).Concat(take.Actions.Select(a => a.At)))
+        IEnumerable<Trigger> countdown = take.Countdown?.At is { } start ? [start] : [];
+        IEnumerable<Trigger> assembly = take.Assembly is { } a ? [a.At] : [];
+        foreach (Trigger trigger in take.Shots.Select(s => s.At).Concat(take.Speed.Select(k => k.At)).Concat(take.Actions.Select(a => a.At)).Concat(countdown).Concat(assembly))
         {
             if (trigger.Kind != TriggerKind.Event)
                 continue;

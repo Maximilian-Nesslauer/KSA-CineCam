@@ -11,13 +11,16 @@ Requirements:
 
 ## Features
 
-- **Quick cameras.** Flyby, Chase, Orbit, Onboard and Ground tracker. One click, no setup, on the pad, in the air and in orbit.
+- **Quick cameras.** Flyby, Chase, Orbit, Onboard, Ground tracker and Assembly. One click, no setup, on the pad, in the air and in orbit.
 - **Takes with a timeline.** A take is a list of shots. Fly the free camera to a good place and press Add key here, or add a shot from a preset. No numbers to type.
 - **Events.** Start a shot on lift-off, staging, docking, dynamic pressure, max Q, loss of control, EVA, explosions, orbital events, or a height over the ground before landing.
 - **Slow motion and speed keys.** A button sets the sim speed, and a take can change the sim speed on a timeline.
 - **Flight recording and replay (experimental).** Record a flight and edit the shots afterward. Replay includes crew, EVA kittens, parachutes, fireballs, engine sounds and the lighting of the recorded time.
 - **Render to pictures.** Save numbered PNGs from a live take or replay. Choose the screen with overlays or a clean scene. Save a still at up to eight times the window size.
 - **Take sound and look.** Save the game mix of a real-time take to WAV. Set its music and effects levels, exposure, and selected graphics options for the duration of the take.
+- **Launch countdown.** A T-minus clock in four looks, with holds and aborts, in the take, its replay and its render. It follows your launch, or starts the engines at T-0 when you ask it to.
+- **Assembly animation.** Show how the vehicle is built, piece by piece, before the launch: as a quick camera, in a take, in a replay and in a render. The build order is automatic and you can change it for each piece. An automatic documentary camera films it, and a crane cable and hook show the lifts.
+- **Launch sequence.** One click on the Quick page plays the assembly, a hold on the finished vehicle, the countdown, and the launch cameras as one take. **My camera** takes the camera over at any time.
 - **Overlay cues.** Let a companion mod show an overlay at lift-off or another point in the take, including during replay and screen renders.
 - **Language.** Choose English or German in Settings, or follow your system language.
 - **Event log.** Each run writes the time of every event, with a tool that turns it into markers for a video editor.
@@ -58,6 +61,7 @@ enabled = true
 
 ## Known limits
 
+- The assembly draws a copy of the vehicle without seated crew, engine plumes and parachutes, and the parts appear without a fade when they start to move.
 - The flight replay is experimental. It draws the recorded vehicles through patches of the game renderer, so a game update can break it. It is off until you turn it on.
 - Engine and thruster sounds are optional in a replay. Leave the replay muted for silent playback, or turn off **Mute the game during a replay** to hear them. Use **Record the game sound of a take** for the full mix in a WAV file.
 - Parachutes use the recorded deploy state and target shape. Cloth flutter, dents, plume trails, smoke and particles are outside the recording.

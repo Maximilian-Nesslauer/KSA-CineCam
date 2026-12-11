@@ -1,6 +1,7 @@
 using Brutal.Logging;
 using CineCam.Api;
 using CineCam.Director;
+using CineCam.Director.Countdown;
 using CineCam.Director.Replay;
 using CineCam.Features.Replay;
 using CineCam.Features.Takes;
@@ -66,6 +67,10 @@ internal static class ApiFeed
     public static void LiveCue(string name, double takeSeconds) =>
         Raise(Source.Live, () => CineCamEvents.RaiseCue(name, takeSeconds, Universe.GetElapsedSeconds()));
 
+    /// <summary>A row of the assembly of a live take or a render, see <see cref="CineCamEvents.Assembly"/>.</summary>
+    public static void Assembly(string kind, string detail, double takeSeconds) =>
+        CineCamEvents.RaiseAssembly(kind, detail, takeSeconds);
+
     public static void LiveTick(Take take, DirectorFrame frame, double takeSeconds)
     {
         if (_source != Source.Live)
@@ -78,6 +83,23 @@ internal static class ApiFeed
     public static void LiveTime(double takeSeconds)
     {
         if (_source == Source.Live) CineCamEvents.SetTakeSeconds(takeSeconds);
+    }
+
+    public static void LiveCountdown(CountdownStep step) =>
+        Raise(Source.Live, () => CineCamEvents.RaiseCountdown(step.Name, step.Value, step.Time));
+
+    /// <summary>The countdown of the Quick page has no take, so its steps go out whatever runs.</summary>
+    public static void QuickCountdown(CountdownStep step)
+    {
+        if (_source is Source.None or Source.Live)
+            CineCamEvents.RaiseCountdown(step.Name, step.Value, step.Time);
+    }
+
+    /// <summary>Sets the countdown properties from the clock that shows, for a live take and the Quick page.</summary>
+    public static void CountdownState(CountdownView view, double t0GameSeconds)
+    {
+        if (_source is Source.None or Source.Live)
+            SetCountdown(view, t0GameSeconds);
     }
 
     #endregion
@@ -169,6 +191,12 @@ internal static class ApiFeed
             CineCamEvents.RaiseFlightEvent(item.Name, item.TakeSeconds, start + run.Plan.RecordingTime(item.TakeSeconds));
             if (!Current(scene, run)) return;
         }
+        SetCountdown(run.Plan.Countdown?.Track.At(time) ?? CountdownView.None, double.NaN);
+        foreach (FeedItem item in due.Where(item => item.Kind == FeedKind.Countdown))
+        {
+            CineCamEvents.RaiseCountdown(item.Name, item.Value, item.TakeSeconds);
+            if (!Current(scene, run)) return;
+        }
         var announced = new HashSet<int>();
         if (run.InitialShot >= 0 && run.Plan.Take is { } initialTake)
         {
@@ -234,6 +262,9 @@ internal static class ApiFeed
         List<ReplayRenderRow> list = rows.ToList();
         foreach (ReplayRenderRow row in list.Where(row => row.Kind == "event"))
             CineCamEvents.RaiseFlightEvent(row.Name, row.TakeSeconds, flightStart + plan.RecordingTime(row.TakeSeconds));
+        SetCountdown(plan.Countdown?.Track.At(takeSeconds) ?? CountdownView.None, double.NaN);
+        foreach (ReplayRenderRow row in list.Where(row => row.Kind == "countdown" && row.Value.HasValue))
+            CineCamEvents.RaiseCountdown(row.Name, row.Value!.Value, row.TakeSeconds);
         if (frame != null && plan.Take is { } take)
         {
             if (first && frame.ShotIndex >= 0 && !frame.StartedShots.Contains(frame.ShotIndex))
@@ -263,7 +294,15 @@ internal static class ApiFeed
             return;
         _source = Source.None;
         _replay = null;
+        CineCamEvents.SetCountdown("", 0.0, 0.0, 0.0);
         CineCamEvents.RaiseTakeEnded(reason);
+    }
+
+    private static void SetCountdown(CountdownView view, double t0GameSeconds)
+    {
+        CountdownStatus status = view.Status == CountdownStatus.Done ? view.Face : view.Status;
+        string name = view.Status == CountdownStatus.Armed || view.Visible ? CountdownText.StatusName(status) : "";
+        CineCamEvents.SetCountdown(name, view.Value, view.Length, t0GameSeconds);
     }
 
     private static void Raise(Source source, Action raise)

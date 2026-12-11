@@ -249,7 +249,9 @@ public static class ShotEdit
             PreRoll = source.PreRoll?.Clone(),
             Sound = source.Sound?.Clone(),
             Picture = source.Picture?.Clone(),
+            Assembly = source.Assembly?.Clone(),
             ExactApsides = source.ExactApsides,
+            Countdown = source.Countdown?.Clone(),
         };
         if (source.KeepOut != null)
             copy.KeepOut = source.KeepOut.Select(b => b.Clone()).ToList();

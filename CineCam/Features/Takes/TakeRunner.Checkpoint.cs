@@ -367,6 +367,9 @@ internal static partial class TakeRunner
 
     private static void CompleteCheckpointLoad()
     {
+        int stale = StaleOrbitResults.Discard();
+        if (stale > 0)
+            DefaultCategory.Log.Info($"[CineCam] Reset: {stale} orbit states of the game time before the load were discarded.");
         _resetLoad = null;
         LogReset(Flow.LoadFinished(true, ClockSeconds));
         _resetNewVehicle = Program.ControlledVehicle;

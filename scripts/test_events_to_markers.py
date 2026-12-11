@@ -71,6 +71,32 @@ class EventTests(unittest.TestCase):
         self.assertEqual(cue.name, "cue overlay-in")
         self.assertEqual(cue.color, "Purple")
 
+    def test_countdown_is_a_default_kind(self):
+        rows = [
+            (0.0, "take", "start", "take=launch"),
+            (2.0, "countdown", "start", "value=-10.000; length=10"),
+            (2.0, "countdown", "hold", "value=-10.000"),
+            (12.0, "countdown", "t0", "value=0.000"),
+            (13.0, "countdown", "liftoff", "value=1.000"),
+        ]
+        markers, _, _ = tool.build_event_markers(rows, 60.0, 0.0, set(tool.DEFAULT_KINDS.split(",")), True)
+        names = [m.name for m in markers]
+        self.assertEqual(names, ["countdown start + countdown hold", "countdown t0", "countdown liftoff"])
+        self.assertTrue(all(m.color == "Fuchsia" for m in markers))
+
+    def test_assembly_is_a_default_kind(self):
+        rows = [
+            (0.0, "take", "start", "take=launch"),
+            (2.0, "assembly", "start", "vehicle=Rocket; parts=12; pieces=3; steps=9; duration=40.00; warnings=0"),
+            (14.5, "assembly", "piece", "step=4; kind=erect; pieces=P1; start=12.50; end=17.50; label=Raise the first stage"),
+            (20.0, "assembly", "piece", "step=6; kind=piece; pieces=P2; start=18.00; end=24.00; label="),
+            (42.0, "assembly", "end", "duration=40.00"),
+        ]
+        markers, _, _ = tool.build_event_markers(rows, 60.0, 0.0, set(tool.DEFAULT_KINDS.split(",")), True)
+        names = [m.name for m in markers]
+        self.assertEqual(names, ["assembly start", "assembly Raise the first stage", "assembly piece", "assembly end"])
+        self.assertTrue(all(m.color == "Cocoa" for m in markers))
+
     def test_action_name_has_the_reason(self):
         with tempfile.TemporaryDirectory() as folder:
             markers, _, _ = self.build(path=write_sample(folder))

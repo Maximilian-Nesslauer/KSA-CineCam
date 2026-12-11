@@ -60,6 +60,9 @@ public sealed class ReplayTakePlan
 
     public bool WantsSeparated { get; private init; }
 
+    /// <summary>Null when the take has no countdown or the plan was not made by <see cref="ReplayTakePlayer.Resolve"/>.</summary>
+    public Countdown.CountdownPlan? Countdown { get; internal set; }
+
     public static ReplayTakePlan Identity(double recordingDuration) => new(Math.Max(recordingDuration, 0.0), DefaultStep, null, null);
 
     /// <summary>

@@ -18,6 +18,8 @@ internal static class CineCamPaths
 
     public static string StillsFolder => Path.Combine(Root, "stills");
 
+    public static string AssemblyFolder => Path.Combine(Root, "assembly");
+
     // The game saves its own screenshots here (ScreenshotCapture.ScreenshotsFolderPath, which is private).
     public static string ScreenshotsFolder => Path.Combine(Constants.DocumentsFolderPath, "exports", "screenshots");
 

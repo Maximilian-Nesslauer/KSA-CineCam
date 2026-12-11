@@ -7,6 +7,7 @@ using CineCam.Features.Autotest;
 using CineCam.Features.Look;
 using CineCam.Features.Quick;
 using CineCam.Features.Replay;
+using CineCam.Features.Sound;
 using CineCam.Features.Takes;
 using CineCam.Features.Ui;
 using CineCam.Features.TimeOfDay;
@@ -127,9 +128,39 @@ internal static class CineCamPatches
                 prefix: new HarmonyMethod(typeof(CineCamPatches), nameof(SettingsShowPrefix))));
 
         Group(GameReflection.ValidateSyncFlash(),
-            "[CineCam] The sync flash is disabled",
+            "[CineCam] The sync flash and the countdown clock are disabled",
             () => harmony.Patch(GameReflection.Program_DrawFps,
                 postfix: new HarmonyMethod(typeof(CineCamPatches), nameof(DrawFpsPostfix))));
+
+        Group(true,
+            "[CineCam] Quitting the game during a take with sound, a replay or a lowered game sound can touch freed sound handles",
+            () => harmony.Patch(AccessTools.DeclaredMethod(typeof(GameAudio), nameof(GameAudio.Release), Type.EmptyTypes)
+                    ?? throw new MissingMethodException("GameAudio.Release()"),
+                prefix: new HarmonyMethod(typeof(CineCamPatches), nameof(AudioReleasePrefix))));
+    }
+
+    // Program.Dispose releases the FMOD system before StarMap unloads the mods, so every FMOD object of the mod goes
+    // here, while the system still lives: the sound capture of a take, the lowered game groups and the sound of a
+    // replay. Each of these marks itself done before it touches FMOD and does nothing when called again
+    // from Mod.Unload, so each runs on its own: one that throws must not leave another to free its handles at the
+    // unload, after the system is gone.
+    private static void AudioReleasePrefix()
+    {
+        ReleaseStep("the sound capture of a take", () => GameSoundRecorder.Stop());
+        ReleaseStep("the game sound levels", GameSound.Restore);
+        ReleaseStep("the sound of the replay", () => ReplaySound.Current?.Dispose());
+    }
+
+    private static void ReleaseStep(string what, Action release)
+    {
+        try
+        {
+            release();
+        }
+        catch (Exception ex)
+        {
+            LogHelper.ErrorOnce("audio-release-" + what, $"[CineCam] CineCam could not free {what} before the game released the sound system: {ex}");
+        }
     }
 
     // A patch that throws turns off only its own feature. Mod.Unload removes the patches that went in.
@@ -172,6 +203,8 @@ internal static class CineCamPatches
             return;
         }
 
+        OfflineHooks.CleanGrabStarts = GameUiGuard.HoldTints;
+        OfflineHooks.CleanGrabEnds = GameUiGuard.RestoreTints;
         OfflineHooks.Available = OfflineHooks.Detects = Group(GameReflection.ValidateOfflineDetection(),
             "[CineCam] Picture capture is disabled because screenshot ownership cannot be tracked",
             () =>
@@ -200,7 +233,10 @@ internal static class CineCamPatches
         OfflineHooks.Available = false;
         OfflineHooks.Detects = false;
         OfflineHooks.Shutdown();
+        OfflineHooks.CleanGrabStarts = null;
+        OfflineHooks.CleanGrabEnds = null;
         GameUiGuard.Reset();
+        Features.Look.HdrState.Reset();
         LookGuard.Reset();
         SunWarp.ExactArrival = false;
         StillCapture.Reset();
@@ -243,6 +279,7 @@ internal static class CineCamPatches
         {
             TakeRunner.OnFrameEnd();
             QuickCamera.OnFrameEnd();
+            Features.Countdown.QuickCountdown.OnFrameEnd();
             TakeRunner.OnFrameLate();
             ReplaySession.UpdatePreview();
             ReplaySession.OnRenderFrameEnd();
@@ -347,6 +384,8 @@ internal static class CineCamPatches
                 TakeRunner.RequestPauseToggle();
             else if (CineCamSettings.MarkKey == key)
                 TakeRunner.RequestMark();
+            else if (CineCamSettings.CountdownKey == key)
+                TakeRunner.ToggleCountdown();
             else if (CineCamSettings.WindowKey == key)
                 CineCamWindow.RequestToggle();
         }
@@ -398,5 +437,6 @@ internal static class CineCamPatches
     private static void DrawFpsPostfix()
     {
         TakeRunner.OnDrawOverlay();
+        Features.Countdown.CountdownOverlay.Draw();
     }
 }

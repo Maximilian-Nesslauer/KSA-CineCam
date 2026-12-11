@@ -15,10 +15,13 @@ This page tells how to use the quick cameras, direct a take, record and capture,
 | **Orbit** | Circles the vehicle with a level horizon. |
 | **Onboard** | A camera on a part of the vehicle that looks along the stack. **Previous part** and **Next part** pick the part. |
 | **Ground tracker** | A long lens on the ground near the point under the vehicle. It follows the vehicle like a launch tracking camera. It works up to a limited range, and the page shows the range. |
+| **Assembly** | Builds a copy of the vehicle piece by piece, as in an assembly building. An automatic camera opens close on the first parts, follows the piece that moves and the stack that it joins (a crane lift with the room above it), and ends on a three-quarter view of the whole vehicle. The real vehicle stays where it is and shows again at the end. To take over the camera, choose another quick camera, press **Stop** or change the camera mode of the game: the assembly plays on, and **Assembly** gives its camera back. **Build again** starts it once more, **End assembly** ends it under any camera. |
 
 4. Change the settings of the camera below the buttons. Distances are in vehicle sizes, so the same value suits a small and a large vehicle. Under **Picture**, **Auto-zoom** keeps the vehicle at the same size in the picture, or you set the field of view yourself.
 5. Under **Slow motion**, click 1x, 0.5x, 0.25x or 0.1x. The speed from before comes back when the quick camera stops.
 6. Click **Stop** to give back the camera, the field of view and the sim speed. A take, a shot preview or a replay also stops the quick camera.
+7. Under **Launch countdown**, pick 10, 30 or 60 seconds, pick the **Clock look** (the default is minimal) and click **Start** for a launch clock without a take. **Hold**, **Resume** and **Abort** control it, as do the countdown key and the console command `cinecam_countdown`. The clock goes to T+ when the engines light. It stands at the top of the screen, below the top gauges of the game, because the control panels of the game lie along the bottom edge. With **Start the engines at T-0** CineCam starts the engines itself at T-0, see [the launch countdown](#launch-countdown). A take or a replay ends this countdown, and a flight recording keeps its steps.
+8. Under **Launch sequence**, click **Start sequence** for the whole launch in one click, see [the launch sequence](#launch-sequence).
 
 For a planned sequence of cameras, use the **Editor** page.
 
@@ -171,6 +174,57 @@ The sound and picture apply while the take runs (also in a dry run, not in a sho
 
 **Land pictures on the apsides** is for an offline capture in orbit: a picture lands exactly on each apoapsis and periapsis that the orbit forecasts. The two pictures before it take a shorter step, so the speed of the video does not jump, and the event log gets an `exactTime` row with the picture number.
 
+### Launch countdown
+
+![The countdown clock over a rocket on the launch pad, three seconds before the ignition](images/countdown-clock.jpg)
+
+**Take setup** has the group **Launch countdown**. Turn on **Countdown in this take** for a launch clock in the take, its recording, the replay and the render:
+
+- **Length** and **Start**: the count starts at the take start, at a take time, at an event, or by the player (the countdown key, the **Start** button of the timeline, or `cinecam_countdown start`).
+- **Add hold**: a built-in hold at a T-minus value for some seconds. A hold by the player (the countdown key, **Hold** in the timeline, or `cinecam_countdown hold`) waits until you resume.
+- By default the countdown does not start the engines. Start them yourself, or let a flight computer launch at T-0. An ignition before T-0 ends the count and the clock goes to T+0. Without an ignition the clock waits at T-0 and ends as aborted after **Wait for the ignition**.
+- **T-0 from the flight computer** ends the count at the launch time that a flight computer mod publishes, and follows it when it moves. The flight computer launches, and the count does not hold. The Quick page shows the same option while a flight computer has published a time.
+- **Start the engines at T-0** presses the engine start and the staging key once, a few frames before T-0 so that the engines push at T-0, after a check that the vehicle stands on the ground, no sequence fired, no engine runs, the burn mode is manual, the vehicle has full control, the throttle is above 0 and the sim runs at 1x. An uncrewed vehicle without signal to a ground station (the game rule Require Signal) has no full control, so the countdown does not start its engines; the launch sequence says so when it starts. A failed check ends the count as aborted with the reason in the log. Do not use it together with a flight computer that launches by itself.
+- **Show the clock**, **Clock position**, **Clock look** (webcast, minimal, glass or console, see [the shot file](shot-file.md#launch-countdown)) and **Clock size**: the clock is drawn over the picture, so it is in a screen recording and in the pictures of the **Screen** grab, not of the **Clean scene** grab. In a replay with the window or the timeline open, the clock is hidden; hide the interface or the timeline to see it.
+
+The count runs on the take time and holds while the sim stands still. A speed key changes the game speed, not the pace of the count. The event log has a `countdown` row for each step, see [the event log](shot-file.md#take-folder-and-event-log).
+
+### Launch sequence
+
+![The launch sequence follows a rocket as it clears the tower](images/launch-sequence.jpg)
+
+The **Launch sequence** group of the **Quick** page plays a launch of the vehicle on the pad as one take, made for the vehicle where it stands:
+
+1. The assembly with the automatic assembly camera (**Build the vehicle first**, with its **Assembly length**).
+2. A hold on the finished vehicle (**Hold on the vehicle**), while the camera keeps turning about it.
+3. The launch countdown (**Launch countdown**). Its length, its clock look and **Start the engines at T-0** come from the **Launch countdown** group above. A wide shot and a crane show the vehicle on the pad.
+4. A ground camera near the pad that looks up along the vehicle through the ignition and the lift-off, then a chase that ends **End after the lift-off** seconds after the lift-off (**Launch cameras**).
+
+When a flight computer mod has published a launch time, the countdown ends at that time and the flight computer launches; CineCam then never starts the engines. If that time is too close, the assembly is shorter or left out, and a note under the buttons says so. Without a flight computer and without **Start the engines at T-0**, launch by hand at T-0: the ground camera waits for the lift-off, and the countdown waits for the ignition.
+
+Every part can be turned off with its switch, and every part can be done by hand while the sequence runs:
+
+- **My camera** gives you the free camera of the game while the sequence goes on: the assembly, the countdown and the launch go on, and only the camera is yours. **Sequence camera** gives the camera back to the sequence. A replay or a render of such a take plays the shots of the take, not the camera you moved. The console command `cinecam_camera free`, `take` or `toggle` does the same in any take, also when the interface is hidden. A shot preview, an offline capture and a paused take keep their camera.
+- The countdown key, the **Hold**, **Resume** and **Abort** buttons and `cinecam_countdown` control the count as in any take.
+- The start and stop key or **Stop sequence** ends it at any time.
+
+The sequence does not change the shot file of the **Editor**. **Copy to editor** adds the same take to it, and the take list of the **Editor** has **New take: launch sequence** (and **New launch sequence** when the file has no take yet) for the same template. There every shot, time and part can be changed by hand, and the take records, plays in a replay and renders like any other take. **Hide the game interface** hides the interface and the window during the sequence; the keys and the console commands still work.
+
+### Assembly of a take
+
+![The crane lifts a stage beside the stack on the launch pad](images/assembly-crane.jpg)
+
+**Take setup** has an **Assembly** group. **Build the vehicle piece by piece** shows the vehicle being built while it stands on the pad: the ground gear, the first stage (a long one is built lying and raised), side boosters slid in, upper stages lowered by a crane, the payload and the fairing halves last. Set **Start (take seconds)**, a **Fixed length** if the video needs one, whether to **Raise the first stage**, the **Bay side** where pieces wait, **Hide the real vehicle**, **Crane cable and hook** (a thin cable and a hook come down from above and hold a piece while the crane lifts it over or slides it in; they are part of the scene, so every picture shows them), and the **Camera**: **Shots** keeps your shots, **Auto** gives the camera to the automatic assembly camera while the assembly plays, which then rests on its last view until your next shot starts. The copy is only drawn, so the flight does not change; launch after it ends. A replay and a render of the take show the assembly too. The fields are in [the shot file reference](shot-file.md#assembly-of-a-take).
+
+The order is automatic, and a take needs no setup for it. To change it, open **Order of the pieces** in the same group. The list shows the pieces of the vehicle on the pad, or of the recorded vehicle in a replay, in the order in which they are built, with how each one comes to its place. The copies of a symmetry set, such as two side boosters, and the halves of a fairing are one line and move together. Select a line to change it:
+
+- **Earlier** and **Later** swap it with the line above or below. A piece cannot come before every piece that it joins, and a fairing cannot come before its payload. Such a piece stays after them, the line shows a "!", and the text under the list says why.
+- **Motion**: **Auto** lets the planner choose, **Crane** lifts the piece over from the bay, **In place** builds it part by part where it stands, **Slide** builds it beside the piece it joins and slides it in.
+- **Time** stretches the steps of the piece: x2 takes twice as long. A **Fixed length** still scales the whole assembly.
+- **In place from the start** shows the piece at its place for the whole assembly, so it is not built.
+
+The ground gear and the first stage are always built first and in place; **Raise the first stage** decides if the first stage lies while it is built. **Reset to automatic** removes every change. Single parts cannot be moved, only whole pieces, because a free order of parts can give a part that hangs in the air. The changes are saved in the take, and a replay and a render follow them.
+
 ## Record and capture
 
 **Real time.** Record the screen yourself, for example with OBS. Turn on hiding of the interface for a clean picture and the white frame to mark the start in the video.
@@ -207,6 +261,9 @@ Open the **Settings** page of the window. A key change is saved at once. A key t
 | Reset to the checkpoint (`resetKey`) | off | Loads the checkpoint of the default take. Use a key that you do not press by chance |
 | Mark a moment (`markKey`) | off | Gives a mark event in the running take or flight recording: `mark`, `mark:2` and so on |
 | Play or pause a replay (`playPauseKey`) | Home | Plays and pauses an open replay. Space cannot do this, because the game moves the free camera up with it |
+| Start or hold the launch countdown (`countdownKey`) | off | Starts a countdown that waits for the player, holds a running count and resumes it. Without a take it runs the countdown of the Quick page |
+| `quickCountdownLength`, `quickCountdownIgnite` | 10, off | The length of the countdown of the Quick page and whether it starts the engines |
+| `quickCountdownStyle` | minimal | The look of the clock of the Quick page countdown: `webcast`, `minimal`, `glass` or `console`. The Quick page has it as **Clock look** |
 | Check the shot file (`reloadKey`) | ScrollLock | Developer mode only. Checks the shot file and logs the result |
 | Keep this window open during a take (`showWindowDuringTake`) | off | Keeps the window on the screen while a take records |
 | Record the game sound of a take (`recordTakeSound`) | off | Saves the game sound of each real-time take as `game-sound.wav` in the take folder |

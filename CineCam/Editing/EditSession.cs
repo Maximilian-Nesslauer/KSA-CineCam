@@ -217,6 +217,21 @@ public sealed class EditSession
         Changed();
     }
 
+    /// <summary>Adds a take that the mod made, such as a launch sequence, under a name that no take of the file has, and selects it.</summary>
+    public void AddMadeTake(Take take)
+    {
+        Document ??= new ShotFile();
+        take.Name = ShotEdit.UniqueTakeName(Document.Takes, take.Name);
+        take.IsDefault = Document.Takes.Count == 0;
+        Document.Takes.Add(take);
+        Document.UsesTakeList = true;
+        TakeIndex = Document.Takes.Count - 1;
+        ShotIndex = take.Shots.Count > 0 ? 0 : -1;
+        KeyIndex = -1;
+        ActionIndex = -1;
+        Changed();
+    }
+
     /// <summary>Leaves the selection as it is, and returns false when a take of that name exists, so an import does not add it twice.</summary>
     public bool ImportTake(Take take)
     {

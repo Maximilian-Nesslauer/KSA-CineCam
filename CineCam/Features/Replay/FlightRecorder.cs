@@ -3,6 +3,7 @@ using System.Xml;
 using System.Xml.Serialization;
 using Brutal.Logging;
 using Brutal.Numerics;
+using CineCam.Core;
 using CineCam.Director;
 using CineCam.Director.Replay;
 using CineCam.Features.Takes;
@@ -67,7 +68,7 @@ internal sealed class FlightRecorder
         _body = body;
         _primary = new VehicleReader(vehicle);
         Flight = new ReplayFlight(VersionInfo.Current.VersionString, system.Id, body.Id,
-            Universe.GetElapsedSeconds(), [], []) { Follows = [], Explosions = [], Destructions = [] };
+            Universe.GetElapsedSeconds(), [], []) { Follows = [], Explosions = [], Destructions = [], Countdown = [] };
         AddTrack(new Track(vehicle, new ReplayActor(PrimaryId, vehicle.Id, [])));
         Capture();
     }
@@ -80,6 +81,17 @@ internal sealed class FlightRecorder
 
     /// <summary>The next sample gives the marks to the event detector as "mark", "mark:2" and so on.</summary>
     public void AddMark() => _pendingMarks++;
+
+    /// <summary>
+    /// Keeps a step of a launch countdown. <paramref name="secondsAgo"/> are the game seconds since the step, which
+    /// the count found between two frames.
+    /// </summary>
+    public void AddCountdown(string step, double value, double secondsAgo)
+    {
+        List<ReplayCountdownStep> steps = Flight.Countdown!;
+        if (steps.Count < ReplayFile.EventLimit)
+            steps.Add(new ReplayCountdownStep(Math.Max(Universe.GetElapsedSeconds() - Flight.StartTime - Math.Max(secondsAgo, 0.0), 0.0), step, value));
+    }
 
     /// <summary>A status note once, after the first skipped vehicle, and null otherwise.</summary>
     public string? TakeNote()
@@ -721,6 +733,23 @@ internal static class ReplayParts
 {
     private static readonly Lazy<XmlSerializer> Serializer = new(() =>
         new XmlSerializer(typeof(PartTreeData), XmlHelper.AttributeOverrides));
+
+    /// <summary>
+    /// Builds the serializer on a worker thread. XmlSerializer does not cache a serializer made with attribute overrides,
+    /// and the first one generates its code for some tens of milliseconds, which would otherwise come in the frame of
+    /// the first take that records.
+    /// </summary>
+    public static void Warm() => ThreadPool.QueueUserWorkItem(_ =>
+    {
+        try
+        {
+            _ = Serializer.Value;
+        }
+        catch (Exception ex)
+        {
+            LogHelper.WarnOnce("replay-parts-warm", $"[CineCam] The part serializer of the recording could not be prepared: {ex.Message}");
+        }
+    });
 
     public static string Encode(PartTree parts)
     {

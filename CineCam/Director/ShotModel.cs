@@ -1,4 +1,6 @@
 using System.Text.Json;
+using CineCam.Director.Assembly;
+using CineCam.Director.Countdown;
 
 namespace CineCam.Director;
 
@@ -302,6 +304,12 @@ public sealed class Take
 
     /// <summary>In an offline capture, a picture lands exactly on each apoapsis and periapsis that the orbit forecasts.</summary>
     public bool ExactApsides { get; set; }
+
+    /// <summary>The launch countdown of the take, or null for none.</summary>
+    public LaunchCountdown? Countdown { get; set; }
+
+    /// <summary>Null for a take without an assembly of the vehicle.</summary>
+    public TakeAssembly? Assembly { get; set; }
 
     public List<Shot> Shots { get; } = new();
     public List<SpeedKey> Speed { get; } = new();

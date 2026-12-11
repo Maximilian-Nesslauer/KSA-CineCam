@@ -207,7 +207,24 @@ public static class ReplayFile
             Actors = actors, Views = views, Events = events, Follows = flight.Follows is { Count: > 0 } follows ? [.. follows] : null,
             Explosions = flight.Explosions is { Count: > 0 } explosions ? explosions.OrderBy(item => item.Time).ToList() : null,
             Destructions = flight.Destructions is { Count: > 0 } destructions ? destructions.OrderBy(item => item.Time).ToList() : null,
+            Countdown = ValidCountdown(flight.Countdown, duration),
         };
+    }
+
+    // The countdown only changes the clock that the replay draws, so a list with a bad step is left out and the
+    // flight still loads. A step recorded in the frame after the last sample is moved onto the end.
+    private static List<ReplayCountdownStep>? ValidCountdown(List<ReplayCountdownStep>? steps, double duration)
+    {
+        if (steps is not { Count: > 0 } || steps.Count > EventLimit)
+            return null;
+        foreach (ReplayCountdownStep step in steps)
+        {
+            if (step == null || !double.IsFinite(step.Time) || step.Time < 0 || !Countdown.CountdownSteps.IsKnown(step.Step)
+                || !double.IsFinite(step.Value) || Math.Abs(step.Value) > 1e6)
+                return null;
+        }
+
+        return steps.Select(step => step with { Time = Math.Min(step.Time, duration) }).OrderBy(step => step.Time).ToList();
     }
 
     // The part state only changes the look of the parts, so a segment over a limit keeps its flight and

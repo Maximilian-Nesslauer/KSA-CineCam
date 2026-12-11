@@ -33,6 +33,9 @@ internal sealed class CameraRig
 
     public static Camera Camera => Program.MainViewport.BaseCamera;
 
+    /// <summary>The last pose that <see cref="Apply"/> wrote, in the site frame, or null before the first one.</summary>
+    public CameraPose? LastPose { get; private set; }
+
     public void Enter()
     {
         FixedController fixedController = Program.MainViewport.FixedController;
@@ -106,6 +109,7 @@ internal sealed class CameraRig
     // difference of two mapped positions, because those are about the size of a planet.
     public void Apply(SiteFrame site, CameraPose pose)
     {
+        LastPose = pose;
         Camera camera = Camera;
         V3 forwardSite = pose.LookAt - pose.Position;
         if (forwardSite.Length < 1e-6)

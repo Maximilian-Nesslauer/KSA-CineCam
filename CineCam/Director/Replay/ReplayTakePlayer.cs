@@ -1,3 +1,5 @@
+using CineCam.Director.Countdown;
+
 namespace CineCam.Director.Replay;
 
 /// <summary>
@@ -89,6 +91,7 @@ public sealed class ReplayTakePlayer
             ReplayTakePlan plan = ReplayTakePlan.Resolve(take, file, events, world.Duration, cancel: cancel);
             if (take.Shots.Any(shot => shot.UsesFlightFrame))
                 plan.Headings = new ReplayHeadings(world, plan, cancel);
+            plan.Countdown = CountdownReplay.Build(take.Countdown, world.Flight.Countdown, plan.EventTimes, file.Events, plan.TakeTime, plan.Duration);
             return plan;
         }
         catch (ArgumentException ex)

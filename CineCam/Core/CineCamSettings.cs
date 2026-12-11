@@ -5,7 +5,7 @@ using Brutal.Logging;
 
 namespace CineCam.Core;
 
-internal enum KeySetting { StartStop, Edit, Window, Reset, Reload, Mark, PlayPause }
+internal enum KeySetting { StartStop, Edit, Window, Reset, Reload, Mark, PlayPause, Countdown }
 
 // The settings file is written with the defaults when it is missing and again after each change
 // in the window, so the player always finds a complete file to edit.
@@ -34,6 +34,18 @@ internal static class CineCamSettings
 
     // Space is the stock CameraUp key, which moves the free camera of a replay, so the replay has a key of its own.
     public static GlfwKey? PlayPauseKey { get; private set; } = GlfwKey.Home;
+
+    // Starts a launch countdown that waits for the player, and holds and resumes a running one.
+    public static GlfwKey? CountdownKey { get; private set; }
+
+    public static readonly int[] QuickCountdownLengths = [10, 30, 60];
+
+    public static int QuickCountdownLength { get; private set; } = 10;
+
+    public static bool QuickCountdownIgnite { get; private set; }
+
+    /// <summary>The look of the clock of the Quick page countdown.</summary>
+    public static Director.Countdown.CountdownStyle QuickCountdownStyle { get; private set; }
 
     public static bool ShowWindowDuringTake { get; private set; }
 
@@ -85,6 +97,10 @@ internal static class CineCamSettings
         EditKey = GlfwKey.End;
         MarkKey = null;
         PlayPauseKey = GlfwKey.Home;
+        CountdownKey = null;
+        QuickCountdownLength = 10;
+        QuickCountdownIgnite = false;
+        QuickCountdownStyle = Director.Countdown.CountdownStyle.Minimal;
         ShowWindowDuringTake = false;
         EnableLocalControl = false;
         ExperimentalReplay = false;
@@ -120,6 +136,10 @@ internal static class CineCamSettings
             EditKey = ReadKey(document.RootElement, "editKey", EditKey);
             MarkKey = ReadKey(document.RootElement, "markKey", MarkKey);
             PlayPauseKey = ReadKey(document.RootElement, "playPauseKey", PlayPauseKey);
+            CountdownKey = ReadKey(document.RootElement, "countdownKey", CountdownKey);
+            QuickCountdownLength = ReadInt(document.RootElement, "quickCountdownLength", QuickCountdownLength, 1, 3600);
+            QuickCountdownIgnite = ReadBool(document.RootElement, "quickCountdownIgnite", QuickCountdownIgnite);
+            QuickCountdownStyle = ReadStyle(document.RootElement, "quickCountdownStyle", QuickCountdownStyle);
             ShowWindowDuringTake = ReadBool(document.RootElement, "showWindowDuringTake", ShowWindowDuringTake);
             EnableLocalControl = ReadBool(document.RootElement, "enableLocalControl", EnableLocalControl);
             ExperimentalReplay = ReadBool(document.RootElement, "experimentalReplay", ExperimentalReplay);
@@ -152,6 +172,7 @@ internal static class CineCamSettings
         KeySetting.Reset => ResetKey,
         KeySetting.Mark => MarkKey,
         KeySetting.PlayPause => PlayPauseKey,
+        KeySetting.Countdown => CountdownKey,
         _ => ReloadKey,
     };
 
@@ -181,6 +202,7 @@ internal static class CineCamSettings
             case KeySetting.Reset: ResetKey = key; break;
             case KeySetting.Mark: MarkKey = key; break;
             case KeySetting.PlayPause: PlayPauseKey = key; break;
+            case KeySetting.Countdown: CountdownKey = key; break;
             default: ReloadKey = key; break;
         }
     }
@@ -236,6 +258,19 @@ internal static class CineCamSettings
     public static void SetReplaySound(bool value)
     {
         ReplaySound = value;
+        Save();
+    }
+
+    public static void SetQuickCountdownStyle(Director.Countdown.CountdownStyle style)
+    {
+        QuickCountdownStyle = style;
+        Save();
+    }
+
+    public static void SetQuickCountdown(int length, bool ignite)
+    {
+        QuickCountdownLength = Math.Clamp(length, 1, 3600);
+        QuickCountdownIgnite = ignite;
         Save();
     }
 
@@ -305,6 +340,17 @@ internal static class CineCamSettings
   // work here, because the game moves the free camera up with it. Empty turns the key off.
   "playPauseKey": "{{Name(PlayPauseKey)}}",
 
+  // Starts a launch countdown that waits for the player, holds a running count and resumes it. In
+  // flight without a take it starts and holds the countdown of the Quick page. Empty turns the key off.
+  "countdownKey": "{{Name(CountdownKey)}}",
+
+  // The countdown of the Quick page: its length in seconds, and whether it starts the engines at T-0.
+  "quickCountdownLength": {{QuickCountdownLength}},
+  "quickCountdownIgnite": {{Bool(QuickCountdownIgnite)}},
+
+  // The look of the clock of the Quick page countdown: "webcast", "minimal", "glass" or "console".
+  "quickCountdownStyle": "{{Director.ShotFileJson.StyleText(QuickCountdownStyle)}}",
+
   // The window is hidden while a take records. Set this to true to keep it on the screen.
   "showWindowDuringTake": {{Bool(ShowWindowDuringTake)}},
 
@@ -357,6 +403,17 @@ internal static class CineCamSettings
             return number;
 
         DefaultCategory.Log.Warning($"[CineCam] Setting \"{name}\" must be a whole number from {min} to {max}. The default stays.");
+        return fallback;
+    }
+
+    private static Director.Countdown.CountdownStyle ReadStyle(JsonElement root, string name, Director.Countdown.CountdownStyle fallback)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out JsonElement value))
+            return fallback;
+        if (value.ValueKind == JsonValueKind.String && Enum.TryParse(value.GetString()?.Trim(), true, out Director.Countdown.CountdownStyle style)
+            && Enum.IsDefined(style))
+            return style;
+        DefaultCategory.Log.Warning($"[CineCam] Setting \"{name}\" must be webcast, minimal, glass or console. The default stays.");
         return fallback;
     }
 

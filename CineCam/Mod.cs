@@ -1,6 +1,7 @@
 using Brutal.Logging;
 using CineCam.Core;
 using CineCam.Features;
+using CineCam.Features.Assembly;
 using CineCam.Features.Autotest;
 using CineCam.Features.Look;
 using CineCam.Features.Quick;
@@ -42,6 +43,8 @@ public sealed class Mod
                 "Some features may not work correctly.");
 
         CineCamSettings.Load();
+        if (CineCamSettings.ExperimentalReplay)
+            Features.Replay.ReplayParts.Warm();
         ApiFeed.Start();
 
         _harmony = new Harmony("com.maxi.cinecam");
@@ -100,12 +103,17 @@ public sealed class Mod
         ReplayBridge.Shutdown();
         SunWarp.Cancel();
         TakeRunner.Shutdown();
+        Features.Countdown.QuickCountdown.Shutdown();
         QuickCamera.Shutdown();
+        QuickSequence.Shutdown();
+        AssemblyLive.End();
+        AssemblyPreview.Clear();
         CineCamWindow.Shutdown();
         CineCamCommands.Unregister();
         // After the take and the replay ended, so nothing wants the sound or the picture settings any more.
         OfflineHooks.Shutdown();
         LookGuard.Shutdown();
+        Director.Countdown.IgnitionTiming.Forget();
         ApiFeed.Shutdown();
 
         _harmony?.UnpatchAll(_harmony.Id);

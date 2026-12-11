@@ -33,8 +33,10 @@ KIND_COLORS = {
     "warning": "Rose",
     "pause": "Lavender",
     "take": "Mint",
+    "countdown": "Fuchsia",
+    "assembly": "Cocoa",
 }
-DEFAULT_KINDS = "event,shot,speed,action,cue"
+DEFAULT_KINDS = "event,shot,speed,action,cue,countdown,assembly"
 ALL_KINDS = tuple(KIND_COLORS)
 
 
@@ -172,6 +174,14 @@ def marker_name(kind, name, detail):
         return f"{name}: {parts[1]}" if len(parts) > 1 and parts[1] else name
     if kind == "cue":
         return f"cue {name}"
+    if kind == "countdown":
+        return f"countdown {name}"
+    if kind == "assembly":
+        # A piece row ends with the label of its step ("...; label=Raise the first stage").
+        match = re.search(r"label=(.+)$", detail)
+        if name == "piece" and match and match.group(1).strip():
+            return f"assembly {match.group(1).strip()}"
+        return f"assembly {name}"
     return f"{kind} {name}"
 
 
