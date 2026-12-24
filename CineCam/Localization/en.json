@@ -237,7 +237,7 @@
   "text.25e57546a9be": " The views of an old replay project became the take \"{0}\". Save the editor to keep it.",
   "text.260336a2f272": " A key that another action uses is taken from it. The change is saved at once.",
   "text.260ff7b15655": "Moves the look point away from the center of the vehicle, in the frame of the shot (m). Used with the aim at the vehicle.",
-  "text.262c56e9fe4c": "The game made a sim step of {0:G4} s instead of {1:G4} s, because a forecast of the game (life support, radiation dose or probe power) ends there. The video has a short step at this picture.",
+  "text.2db1a0e2d189": "The game made a sim step of {0:G4} s instead of {1:G4} s, because a forecast of the game (life support, radiation dose, probe power or signal) ends there or a command arrives. The video has a short step at this picture.",
   "text.2689367b205c": "ok",
   "text.26e32ddbd321": "Reset: ",
   "text.276f902296d4": "A fixed point ahead on the path of the vehicle. The vehicle flies past the camera at the middle of the shot.",

@@ -145,7 +145,8 @@ internal static partial class TakeRunner
     }
 
     // Universe.LimitNextStep cuts the step at the time of a forecast (life support, radiation dose,
-    // probe power) without a change of Universe.GetAchivedSpeedFraction, so the slow sim check of the
+    // probe power, signal) or of an arriving command, without a change of
+    // Universe.GetAchivedSpeedFraction, so the slow sim check of the
     // offline capture does not see it. A step that CineCam cut for an exact picture time is no warning.
     public static void AfterSimStep(double stepSeconds, double dtPlayer)
     {
@@ -175,7 +176,7 @@ internal static partial class TakeRunner
             if (!(expected > 0.0) || stepSeconds >= expected * 0.999)
                 return;
             offline.WarnedStepLimit = true;
-            string text = UiText.Format("text.262c56e9fe4c", $"The game made a sim step of {stepSeconds:G4} s instead of {expected:G4} s, because a forecast of the game (life support, radiation dose or probe power) ends there. The video has a short step at this picture.");
+            string text = UiText.Format("text.2db1a0e2d189", $"The game made a sim step of {stepSeconds:G4} s instead of {expected:G4} s, because a forecast of the game (life support, radiation dose, probe power or signal) ends there or a command arrives. The video has a short step at this picture.");
             DefaultCategory.Log.Warning($"[CineCam] {text}");
             WriteRow(take, "warning", "simStepLimit", text);
         }
