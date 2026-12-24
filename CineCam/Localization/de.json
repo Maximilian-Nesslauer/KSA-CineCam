@@ -237,7 +237,7 @@
   "text.25e57546a9be": " Die Ansichten eines alten Wiedergabeprojekts wurden zum Take \"{0}\". Speichere den Editor zum Behalten.",
   "text.260336a2f272": " Eine bereits belegte Taste wird der anderen Aktion entzogen. Die \u00c4nderung wird sofort gespeichert.",
   "text.260ff7b15655": "Verschiebt den Blickpunkt von der Fahrzeugmitte im System der Einstellung (m). Wird bei Ausrichtung auf das Fahrzeug verwendet.",
-  "text.262c56e9fe4c": "Das Spiel machte einen Simulationsschritt von {0:G4} s statt {1:G4} s, weil eine Vorhersage f\u00fcr Lebenserhaltung, Strahlung oder Sondenstrom dort endet. Dieses Videobild hat einen kurzen Schritt.",
+  "text.2db1a0e2d189": "Das Spiel machte einen Simulationsschritt von {0:G4} s statt {1:G4} s, weil eine Vorhersage f\u00fcr Lebenserhaltung, Strahlung, Sondenstrom oder Signal dort endet oder ein Befehl ankommt. Dieses Videobild hat einen kurzen Schritt.",
   "text.2689367b205c": "ok",
   "text.26e32ddbd321": "R\u00fccksetzung: ",
   "text.276f902296d4": "Fester Punkt vor dem Fahrzeug auf seiner Flugbahn. In der Mitte der Einstellung fliegt das Fahrzeug an der Kamera vorbei.",
