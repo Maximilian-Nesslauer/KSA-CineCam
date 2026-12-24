@@ -387,10 +387,10 @@ static class CountdownTests
         {
             expect(CountdownText.NoFullControl("Full", "Occluded") == null, "full authority starts the engines");
             expect(CountdownText.NoFullControl("None", "Connected") == "the vehicle has no control", "no control");
-            expect(CountdownText.NoFullControl("AttitudeOnly", "Occluded") == "the vehicle has no signal (occluded), so the game takes no engine start or staging from it", "the cause of the loss");
-            expect(CountdownText.NoFullControl("UploadedBurnsOnly", "OutOfRange")!.Contains("(out of range)"), "uploaded burns only");
-            expect(CountdownText.NoFullControl("AttitudeOnly", "Connected") == "the vehicle has no signal, so the game takes no engine start or staging from it"
-                && CountdownText.NoFullControl("AttitudeOnly", null)!.StartsWith("the vehicle has no signal,"), "a status that does not explain the loss");
+            expect(CountdownText.NoFullControl("NoSignal", "Occluded") == "the vehicle has no signal (occluded), so the game takes no engine start or staging from it", "the cause of the loss");
+            expect(CountdownText.NoFullControl("NoSignal", "OutOfRange")!.Contains("(out of range)"), "another cause");
+            expect(CountdownText.NoFullControl("NoSignal", "Connected") == "the vehicle has no signal, so the game takes no engine start or staging from it"
+                && CountdownText.NoFullControl("NoSignal", null)!.StartsWith("the vehicle has no signal,"), "a status that does not explain the loss");
         });
 
         #endregion
