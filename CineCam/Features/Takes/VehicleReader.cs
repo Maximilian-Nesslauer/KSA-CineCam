@@ -183,10 +183,9 @@ internal sealed class VehicleReader
     }
 
     // Vehicle.UpdateControl sets Vehicle.Authority from the private VehicleControl and, for a craft without able crew
-    // when the rules require a signal, from Vehicle.Signal. A craft that keeps attitude control after a loss of signal
-    // (CommsRules.LossLeaves) still flies under the hand of the player, so only None and UploadedBurnsOnly count as a
-    // loss of control.
-    private static bool HasControl(ControlAuthority authority) => authority >= ControlAuthority.AttitudeOnly;
+    // when the rules require a signal, from Vehicle.Signal. Without a signal the craft takes no command from the player
+    // (CommandDelay.ReachOf), so NoSignal counts as a loss of control like None.
+    private static bool HasControl(ControlAuthority authority) => authority == ControlAuthority.Full;
 
     // Without a VehicleControl reason the control part is fine and the signal is the cause, so the reason names the
     // signal status, for example "no signal, occluded". Vehicle.Signal says only Lost after a solve, and
@@ -195,7 +194,7 @@ internal sealed class VehicleReader
     // texts.
     private string? ControlReason(ControlAuthority authority)
     {
-        if (authority == ControlAuthority.UploadedBurnsOnly)
+        if (authority == ControlAuthority.NoSignal)
             return EventText.SignalLoss(CommsNetwork.Explain(_vehicle).Status.ToString());
         if (!ControlReasonAvailable)
             return null;
